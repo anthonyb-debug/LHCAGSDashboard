@@ -55,6 +55,9 @@ window.AGS_CONFIG = {
   BREAK_ALLOWANCE_SEC: 1.5 * 3600,
   MAX_LOGIN_SEC: 14 * 3600,
   REFRESH_SECONDS: 120,
+  // VOB watchlist: agents left out (chat-only, team leads, former agents). Use the Philippine Caller name.
+  WATCHLIST_EXCLUDE: ['Bernardo, Sean', 'Magbanua, Rubie', 'Pineda, John Tristan'],
+  WATCHLIST_MIN_INBOUND: 1,           // months with fewer inbound calls than this are not judged
   // keyed by the Philippine Caller name on the Agent Map ("Last, First")
   AGENT_PHOTOS: {
     'Perez, Karen':         'https://lh3.googleusercontent.com/d/1H2DWKVJlbrEJ2vAUEl5XW2npL3aQ2Q_H=w200',
@@ -935,6 +938,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
     alert: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
     sheet: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
+    flag: '<path d="M4 21V4M4 4h12l-2 4 2 4H4"/>',
     target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>'
   };
   function icon(n) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>'; }
@@ -982,12 +986,12 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     rows: [], agents: [], loaded: false, loading: false, error: '', notes: [], syncedAt: null, has: {}, shiftReady: false,
     page: 'overview', period: lsGet('ags_cr_period', 'thismonth'), from: null, to: null, shift: lsGet('ags_cr_shift', 'all'),
     agent: null, timeView: 'avg', excludeFlagged: lsGet('ags_cr_exclude', true), checkCode: 'all', logAgent: 'all', logShort: false, logPage: 0, navCollapsed: lsGet('ags_nav_collapsed', false),
-    sort: { sales: { k: 'totalAdmits', d: -1 }, smonth: { k: 'month', d: -1 }, lb: { k: 'calls', d: -1 }, roster: { k: 'calls', d: -1 }, time: { k: 'login', d: -1 }, day: { k: 'date', d: -1 }, log: { k: 'date', d: -1 }, month: { k: 'month', d: -1 }, checks: { k: 'date', d: -1 }, rost: { k: 'name', d: 1 } },
-    roster: [], rosterOk: false, rosterErr: '', cons: [], targets: {}, consOk: false, liveOk: false,
+    sort: { wl: { k: 'rate', d: 1 }, wlgrid: { k: 'name', d: 1 }, sales: { k: 'totalAdmits', d: -1 }, smonth: { k: 'month', d: -1 }, lb: { k: 'calls', d: -1 }, roster: { k: 'calls', d: -1 }, time: { k: 'login', d: -1 }, day: { k: 'date', d: -1 }, log: { k: 'date', d: -1 }, month: { k: 'month', d: -1 }, checks: { k: 'date', d: -1 }, rost: { k: 'name', d: 1 } },
+    roster: [], rosterOk: false, rosterErr: '', wlMonth: null, wlQuarter: null, wlAll: true, cons: [], targets: {}, consOk: false, liveOk: false,
     minKey: null, maxKey: null
   };
-  var NAV = [['overview', 'Overview', 'dashboard'], ['sales', 'VOBs & admits', 'target'], ['agents', 'Agents', 'agents']].concat(CFG.ROSTER_TAB ? [['roster', 'Roster', 'calendar']] : []).concat([ ['time', 'Time breakdown', 'followups'], ['log', 'Daily log', 'sessions'], ['checks', 'Data checks', 'alert'], ['guide', 'How it’s calculated', 'reports']]);
-  var TITLES = { sales: 'VOBs & admits', overview: 'Overview', agents: 'Agents', roster: 'Roster', time: 'Time breakdown', log: 'Daily log', checks: 'Data checks', guide: 'How it’s calculated' };
+  var NAV = [['overview', 'Overview', 'dashboard'], ['sales', 'VOBs & admits', 'target'], ['watch', 'VOB watchlist', 'flag'], ['agents', 'Agents', 'agents']].concat(CFG.ROSTER_TAB ? [['roster', 'Roster', 'calendar']] : []).concat([ ['time', 'Time breakdown', 'followups'], ['log', 'Daily log', 'sessions'], ['checks', 'Data checks', 'alert'], ['guide', 'How it’s calculated', 'reports']]);
+  var TITLES = { watch: 'VOB watchlist', sales: 'VOBs & admits', overview: 'Overview', agents: 'Agents', roster: 'Roster', time: 'Time breakdown', log: 'Daily log', checks: 'Data checks', guide: 'How it’s calculated' };
 
   // ---------------- reading the Google Sheet (keyless gviz feed) ----------------
   var FIELDS = {
@@ -1608,6 +1612,83 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       '<div><b class="' + (t === 'ok' ? 'g-ok' : t === 'warn' ? 'g-warn' : t === 'bad' ? 'g-bad' : '') + '">' + ratePct(a.vobRate) + '</b><span>VOB rate · target ' + ratePct(tg) + '</span></div><div><b>' + int(a.callsVOB) + '</b><span>VOBs from calls</span></div><div><b>' + int(a.chatVOB) + '</b><span>VOBs from chats</span></div></div></section>';
   }
 
+  // ---------------- VOB watchlist ----------------
+  function quarterOf(m) { return m.slice(0, 4) + '-Q' + (Math.floor((+m.slice(5, 7) - 1) / 3) + 1); }
+  function quarterMonths(q) { var y = q.slice(0, 4), n = +q.slice(6); return [1, 2, 3].map(function (i) { return y + '-' + pad2((n - 1) * 3 + i); }); }
+  function quarterLabel(q) { var n = +q.slice(6); return 'Q' + n + ' ' + q.slice(0, 4) + ' (' + MONTHS[(n - 1) * 3].slice(0, 3) + '–' + MONTHS[(n - 1) * 3 + 2].slice(0, 3) + ')'; }
+  function wlRows() { return S.cons.filter(function (c) { return CFG.WATCHLIST_EXCLUDE.indexOf(c.name) < 0; }); }
+  function watchData() {
+    var rows = wlRows(), months = Array.from(new Set(rows.map(function (c) { return c.month; }))).sort();
+    if (!months.length) return { months: [], agents: [], coach: [], mBelow: [], qBelow: [] };
+    if (!S.wlMonth || months.indexOf(S.wlMonth) < 0) { S.wlMonth = months[months.length - 1]; S.wlQuarter = quarterOf(S.wlMonth); }
+    if (!S.wlQuarter) S.wlQuarter = quarterOf(S.wlMonth);
+    var m = S.wlMonth, qm = quarterMonths(S.wlQuarter), tM = targetFor(m).vob, tQ = targetFor(qm.filter(function (x) { return months.indexOf(x) >= 0; }).pop() || qm[2]).vob;
+    var names = Array.from(new Set(rows.map(function (c) { return c.name; }))).sort();
+    var rateOf = function (list) { var inb = 0, v = 0; list.forEach(function (c) { inb += c.inbound; v += c.callsVOB; }); return inb >= CFG.WATCHLIST_MIN_INBOUND && inb ? { rate: v / inb * 100, inb: inb, vob: v } : null; };
+    var agents = names.map(function (n) {
+      var mine = rows.filter(function (c) { return c.name === n; });
+      var mo = rateOf(mine.filter(function (c) { return c.month === m; })), qu = rateOf(mine.filter(function (c) { return qm.indexOf(c.month) >= 0; }));
+      var hist = months.filter(function (x) { return x <= m; }).map(function (x) { var r = rateOf(mine.filter(function (c) { return c.month === x; })); return r ? { m: x, rate: r.rate, below: r.rate < targetFor(x).vob } : null; }).filter(Boolean);
+      var streak = 0; for (var i = hist.length - 1; i >= 0; i--) { if (hist[i].below) streak++; else break; }
+      if (!hist.length || hist[hist.length - 1].m !== m) streak = 0;
+      var a = { name: n, mo: mo, qu: qu, rate: mo ? mo.rate : null, qrate: qu ? qu.rate : null, hist: hist.slice(-6), streak: streak,
+        mBelow: !!(mo && mo.rate < tM), qBelow: !!(qu && qu.rate < tQ) };
+      a.coach = a.mBelow && a.qBelow; a.status = a.coach ? 3 : a.mBelow ? 2 : a.qBelow ? 1 : mo || qu ? 0 : -1;
+      return a;
+    }).filter(function (a) { return a.mo || a.qu; });
+    return { months: months, agents: agents, tM: tM, tQ: tQ, coach: agents.filter(function (a) { return a.coach; }), mBelow: agents.filter(function (a) { return a.mBelow; }), qBelow: agents.filter(function (a) { return a.qBelow; }) };
+  }
+  function spark(hist) {
+    if (hist.length < 2) return '<span class="small muted">' + (hist.length ? 'One month' : '—') + '</span>';
+    var W = 84, H = 24, p = 3, v = hist.map(function (h) { return h.rate; }), mx = Math.max.apply(null, v), mn = Math.min.apply(null, v), rg = mx - mn || 1;
+    var pts = hist.map(function (h, i) { return (p + i * (W - 2 * p) / (hist.length - 1)).toFixed(1) + ',' + (H - p - (h.rate - mn) / rg * (H - 2 * p)).toFixed(1); });
+    var d = v[v.length - 1] - v[v.length - 2], col = d > 0.05 ? 'var(--ok)' : d < -0.05 ? 'var(--bad)' : 'var(--muted)', last = pts[pts.length - 1].split(',');
+    return '<span data-tip="' + esc('VOB rate, last ' + hist.length + ' months\n' + hist.map(function (h) { return monthLabel(h.m).slice(0, 3) + ' ' + h.rate.toFixed(2) + '%'; }).join(' · ')) + '" tabindex="0" style="display:inline-flex;align-items:center;gap:6px"><svg width="' + W + '" height="' + H + '" aria-hidden="true"><polyline points="' + pts.join(' ') + '" fill="none" stroke="' + col + '" stroke-width="1.8" stroke-linejoin="round"/><circle cx="' + last[0] + '" cy="' + last[1] + '" r="2.4" fill="' + col + '"/></svg><b style="color:' + col + ';font-size:12px">' + (d > 0.05 ? '▲' : d < -0.05 ? '▼' : '→') + '</b></span>';
+  }
+  function wlRateCell(v, tg) {
+    if (v == null) return '<span class="muted">—</span>';
+    var t = rateTone(v, tg), dlt = v - tg;
+    return '<span class="' + (t === 'ok' ? 'g-ok' : t === 'warn' ? 'g-warn' : 'g-bad') + '">' + ratePct(v) + '</span> <span class="small muted">' + (dlt >= 0 ? '+' : '−') + Math.abs(dlt).toFixed(2) + ' pts</span>';
+  }
+  PAGES.watch = function () {
+    var w = needData(); if (w) return w;
+    if (!S.consOk) return notesHTML() + '<div class="card">' + emptyState('The VOB watchlist needs the Consolidated tab', 'It couldn’t be read. Check the sheet’s sharing and the tab name.') + '</div>';
+    var D = watchData();
+    if (!D.months.length) return notesHTML() + '<div class="card">' + emptyState('No VOB data yet', 'The Consolidated tab has no rows.') + '</div>';
+    var quarters = Array.from(new Set(D.months.map(quarterOf))).sort().reverse();
+    var pills = { 3: '<span class="b bad">Needs coaching</span>', 2: '<span class="b warn">Below this month</span>', 1: '<span class="b warn">Below this quarter</span>', 0: '<span class="b ok">Passing</span>', '-1': '<span class="small muted">No calls</span>' };
+    var list = S.wlAll ? D.agents : D.agents.filter(function (a) { return a.mBelow || a.qBelow; });
+    var cols = [COL.name,
+      { k: 'rate', label: 'VOB rate, ' + monthLabel(S.wlMonth).slice(0, 3), num: 1, val: function (r) { return r.rate; }, html: function (r) { return wlRateCell(r.rate, D.tM); }, tip: 'VOB rate for the month\nVOBs from calls ÷ inbound calls answered, against the ' + ratePct(D.tM) + ' target.' },
+      { k: 'mInb', label: 'Inbound', num: 1, val: function (r) { return r.mo ? r.mo.inb : null; }, fmt: int },
+      { k: 'qrate', label: 'VOB rate, Q' + S.wlQuarter.slice(6), num: 1, val: function (r) { return r.qrate; }, html: function (r) { return wlRateCell(r.qrate, D.tQ); }, tip: 'VOB rate for the quarter\nThe quarter’s VOBs ÷ the quarter’s inbound calls, against ' + ratePct(D.tQ) + '.' },
+      { k: 'trend', label: 'Trend', val: function (r) { return r.hist.length; }, html: function (r) { return spark(r.hist); } },
+      { k: 'streak', label: 'Months below', num: 1, val: function (r) { return r.streak; }, html: function (r) { return r.streak ? '<span class="g-bad">' + r.streak + ' in a row</span>' : '<span class="muted">—</span>'; }, tip: 'Streak\nConsecutive months below the target, counting back from ' + monthLabel(S.wlMonth) + '.' },
+      { k: 'status', label: 'Status', val: function (r) { return r.status; }, html: function (r) { return pills[r.status]; }, tip: 'Needs coaching\nBelow the target for both the month and the quarter selected.' }];
+    // every month at a glance
+    var gridCols = [COL.name].concat(D.months.slice(-12).map(function (m) {
+      return { k: 'm' + m, label: monthLabel(m).slice(0, 3) + ' ' + m.slice(2, 4), num: 1, val: function (r) { var h = r.all[m]; return h ? h.rate : null; },
+        html: function (r) { var h = r.all[m]; if (!h) return '<span class="muted">—</span>'; var t = rateTone(h.rate, targetFor(m).vob); return '<span class="pill ' + (t === 'ok' ? 'pill-ok' : t === 'warn' ? 'pill-warn' : 'pill-bad') + '">' + h.rate.toFixed(1) + '%</span>'; } };
+    }));
+    var gridRows = D.agents.map(function (a) {
+      var all = {}; wlRows().filter(function (c) { return c.name === a.name; }).forEach(function (c) { if (c.inbound >= CFG.WATCHLIST_MIN_INBOUND && c.inbound) all[c.month] = { rate: c.callsVOB / c.inbound * 100 }; });
+      return { name: a.name, all: all };
+    });
+    return notesHTML() +
+      '<div class="kpi-strip" style="grid-template-columns:repeat(4,minmax(0,1fr))">' +
+      kpi('VOB target', ratePct(D.tM), monthLabel(S.wlMonth) + ' · from the ' + CFG.TARGETS_TAB + ' tab', '', 'VOB target\nSet per month on the ' + CFG.TARGETS_TAB + ' tab.') +
+      kpi('Below this month', String(D.mBelow.length), 'of ' + plural(D.agents.length, 'agent') + ' in ' + monthLabel(S.wlMonth), D.mBelow.length ? 'caution' : '', '') +
+      kpi('Below this quarter', String(D.qBelow.length), quarterLabel(S.wlQuarter), D.qBelow.length ? 'caution' : '', '') +
+      kpi('Needs coaching', String(D.coach.length), D.coach.length ? D.coach.map(function (a) { return a.name.split(',')[0]; }).join(', ') : 'Nobody is below in both', D.coach.length ? 'alert' : '', 'Needs coaching\nBelow the target for both the month and the quarter selected.') + '</div>' +
+      '<div class="filters"><div class="f"><label for="wl-month">Month</label><select id="wl-month" class="input input-sm" data-change="wlMonth">' + D.months.slice().reverse().map(function (m) { return '<option value="' + m + '"' + (m === S.wlMonth ? ' selected' : '') + '>' + monthLabel(m) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="f"><label for="wl-quarter">Quarter</label><select id="wl-quarter" class="input input-sm" data-change="wlQuarter">' + quarters.map(function (q) { return '<option value="' + q + '"' + (q === S.wlQuarter ? ' selected' : '') + '>' + quarterLabel(q) + '</option>'; }).join('') + '</select></div>' +
+      '<label class="check-inline" style="margin-bottom:6px"><input type="checkbox" data-change="wlAll"' + (S.wlAll ? ' checked' : '') + '>Show agents who are passing</label></div>' +
+      '<section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>VOB rate by agent</h2><span class="small muted">' + esc(monthLabel(S.wlMonth)) + ' and ' + esc(quarterLabel(S.wlQuarter)) + ' · click an agent for their scorecard</span></div>' +
+      (list.length ? table('wl', cols, list, { click: 'openAgent' }) : '<div class="empty"><strong>Nobody is below the target</strong>Every agent is at or above ' + ratePct(D.tM) + ' this month and ' + ratePct(D.tQ) + ' this quarter.</div>') + '</section>' +
+      '<section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>Every month</h2><span class="small muted">Green at or above that month’s target · amber within 0.5 pts · red below</span></div>' + table('wlgrid', gridCols, gridRows, { click: 'openAgent' }) + '</section>' +
+      '<p class="small muted">Left out of the watchlist: ' + esc(CFG.WATCHLIST_EXCLUDE.join(', ') || 'nobody') + ' (WATCHLIST_EXCLUDE in the configuration block).</p>';
+  };
+
   PAGES.overview = function () {
     var w = needData(); if (w) return w;
     var rows = scopeRows(), team = agg(rows), agents = byAgent(rows);
@@ -1886,8 +1967,8 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
   function render() {
     if (!$('#page')) return;
     var page = PAGES[S.page] ? S.page : 'overview', act = document.activeElement, keepId = act && act.id && $('#app').contains(act) ? act.id : null;
-    var cc = checkCount();
-    $('#nav').innerHTML = NAV.map(function (n) { return '<li><button data-act="nav" data-page="' + n[0] + '"' + (n[0] === page ? ' aria-current="page"' : '') + ' title="' + n[1] + '">' + icon(n[2]) + '<span class="nav-label">' + n[1] + '</span>' + (n[0] === 'checks' && cc ? '<span class="nav-count" aria-label="' + cc + ' serious">' + cc + '</span>' : '') + '</button></li>'; }).join('');
+    var cc = checkCount(), wc = S.loaded && S.consOk ? watchData().coach.length : 0;
+    $('#nav').innerHTML = NAV.map(function (n) { return '<li><button data-act="nav" data-page="' + n[0] + '"' + (n[0] === page ? ' aria-current="page"' : '') + ' title="' + n[1] + '">' + icon(n[2]) + '<span class="nav-label">' + n[1] + '</span>' + (n[0] === 'checks' && cc ? '<span class="nav-count" aria-label="' + cc + ' serious">' + cc + '</span>' : '') + (n[0] === 'watch' && wc ? '<span class="nav-count" aria-label="' + wc + ' need coaching">' + wc + '</span>' : '') + '</button></li>'; }).join('');
     $('#page-title').textContent = page === 'agents' && S.agent ? S.agent : TITLES[page];
     $('#page-sub').textContent = CFG.CLIENT_NAME + (S.loaded ? ' · ' + scopeLabel() + (S.maxKey ? ' · data through ' + fmtDay(S.maxKey) : '') : '');
     document.title = (page === 'agents' && S.agent ? S.agent : TITLES[page]) + ' · Legacy Call Report';
@@ -1933,6 +2014,9 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
   CHG.custom = function () { var f = $('#g-from').value, t = $('#g-to').value; if (!f || !t) return; if (f > t) { var x = f; f = t; t = x; } lsSet('ags_cr_custom', [f, t]); resolvePeriod(); S.logPage = 0; render(); };
   CHG.shift = function (el) { S.shift = el.value; lsSet('ags_cr_shift', S.shift); S.logPage = 0; render(); };
   CHG.pickAgent = function (el) { go('agents', el.value); };
+  CHG.wlMonth = function (el) { S.wlMonth = el.value; S.wlQuarter = quarterOf(el.value); render(); };
+  CHG.wlQuarter = function (el) { S.wlQuarter = el.value; render(); };
+  CHG.wlAll = function (el) { S.wlAll = el.checked; render(); };
   CHG.logAgent = function (el) { S.logAgent = el.value; S.logPage = 0; render(); };
   CHG.excl = function (el) { S.excludeFlagged = el.checked; lsSet('ags_cr_exclude', S.excludeFlagged); render(); toast(el.checked ? 'Days with serious data problems are left out of the time numbers.' : 'Days with serious data problems are included in the time numbers.', 'ok'); };
   CHG.logShort = function (el) { S.logShort = el.checked; S.logPage = 0; render(); };
