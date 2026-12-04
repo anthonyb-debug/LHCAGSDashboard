@@ -1695,7 +1695,12 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
   PAGES.overview = function () {
     var w = needData(); if (w) return w;
     var rows = scopeRows(), team = agg(rows), agents = byAgent(rows);
-    if (!rows.length) return notesHTML() + '<div class="card">' + emptyState('No calls for ' + scopeLabel(), 'Pick another period or shift at the top.') + '</div>';
+    if (!rows.length) {
+      var hc = S.consOk ? consScope() : [];
+      if (hc.length) return notesHTML() + salesStrip(salesAgg(hc), true) +
+        '<div class="note" style="margin:14px 0">' + esc(monthsLabel()) + ' comes from the monthly history (VOBs and admits only). There’s no daily CTM data for it, so calls, time and AHT aren’t shown. See <a href="#sales">VOBs &amp; admits</a> for the agent breakdown.</div>';
+      return notesHTML() + '<div class="card">' + emptyState('No calls for ' + scopeLabel(), 'Pick another period or shift at the top.') + '</div>';
+    }
     var maxDay = Math.max.apply(null, agents.map(function (a) { return a.per('login') || 0; }).concat([1]));
     var perAgent = agents.filter(function (a) { return a.days; }).sort(function (a, b) { return (b.per('login') || 0) - (a.per('login') || 0); }).map(function (a) {
       var avg = avgDay(a);
