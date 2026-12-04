@@ -36,7 +36,8 @@ window.AGS_CONFIG = {
   REPORT_TAB: 'ctm-report',       // CTM daily email: login, session, online, wrap-up, offered, missed (one row per agent per day)
   LIVE_TAB: 'ctm-live',           // CTM API: inbound (answered), outbound, talk, hold, handle time, AHT — wins for calls and AHT
   CONS_TAB: 'Consolidated',       // Salesforce: Calls VOB, Chat VOB, VOB Rate, admits (month to date, one row per agent per month)
-  HISTORY_TAB: 'History',         // earlier months (same columns as Consolidated); used only for months Consolidated doesn't have
+  HISTORY_TAB: 'History',
+  CTM_HISTORY_TAB: 'CTM History', // monthly CTM Agent Activity totals for earlier months (calls, talk, login, AHT)         // earlier months (same columns as Consolidated); used only for months Consolidated doesn't have
   MAP_TAB: 'Agent Map',           // Philippine Caller <-> CTM User name
   TARGETS_TAB: 'Targets',         // Year, Month, VOB Target, Admit Target
   COLUMN_PINS: {},                // columns are found by their header names in row 1
@@ -987,7 +988,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     rows: [], agents: [], loaded: false, loading: false, error: '', notes: [], syncedAt: null, has: {}, shiftReady: false,
     page: 'overview', period: lsGet('ags_cr_period', 'thismonth'), from: null, to: null, shift: lsGet('ags_cr_shift', 'all'),
     agent: null, timeView: 'avg', excludeFlagged: lsGet('ags_cr_exclude', true), checkCode: 'all', logAgent: 'all', logShort: false, logPage: 0, navCollapsed: lsGet('ags_nav_collapsed', false),
-    sort: { wl: { k: 'rate', d: 1 }, wlgrid: { k: 'name', d: 1 }, sales: { k: 'totalAdmits', d: -1 }, smonth: { k: 'month', d: -1 }, lb: { k: 'calls', d: -1 }, roster: { k: 'calls', d: -1 }, time: { k: 'login', d: -1 }, day: { k: 'date', d: -1 }, log: { k: 'date', d: -1 }, month: { k: 'month', d: -1 }, checks: { k: 'date', d: -1 }, rost: { k: 'name', d: 1 } },
+    sort: { wl: { k: 'rate', d: 1 }, wlgrid: { k: 'name', d: 1 }, sales: { k: 'totalAdmits', d: -1 }, hlb: { k: 'calls', d: -1 }, smonth: { k: 'month', d: -1 }, lb: { k: 'calls', d: -1 }, roster: { k: 'calls', d: -1 }, time: { k: 'login', d: -1 }, day: { k: 'date', d: -1 }, log: { k: 'date', d: -1 }, month: { k: 'month', d: -1 }, checks: { k: 'date', d: -1 }, rost: { k: 'name', d: 1 } },
     roster: [], rosterOk: false, rosterErr: '', wlMonth: null, wlQuarter: null, wlAll: true, cons: [], targets: {}, consOk: false, liveOk: false,
     minKey: null, maxKey: null
   };
@@ -1148,6 +1149,27 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     });
     return out;
   }
+  function readCtmHist(t, nameMap) {
+    var cols = t.cols || [], ix = { month: colIdx(cols, ['month']), name: colIdx(cols, ['philippine caller']), ctm: colIdx(cols, ['ctm user name']), inbound: colIdx(cols, ['inbound calls']), outbound: colIdx(cols, ['outbound calls']),
+      offered: colIdx(cols, ['offered calls']), missed: colIdx(cols, ['missed dials']), talk: colIdx(cols, ['talk time']), hold: colIdx(cols, ['hold time']), online: colIdx(cols, ['online']), session: colIdx(cols, ['session time']), login: colIdx(cols, ['login time']) };
+    if (ix.month < 0 || (ix.name < 0 && ix.ctm < 0)) return [];
+    var out = [];
+    (t.rows || []).forEach(function (row) {
+      var c = row.c || [], m = monthOfCell(c[ix.month]), name = cText(c[ix.name >= 0 ? ix.name : ix.ctm]); if (!m || !name) return;
+      var o = { month: m, name: nameMap[normName(name)] || name };
+      ['inbound', 'outbound', 'offered', 'missed'].forEach(function (k) { o[k] = ix[k] >= 0 ? cNum(c[ix[k]]) : 0; });
+      ['talk', 'hold', 'online', 'session', 'login'].forEach(function (k) { o[k] = ix[k] >= 0 ? cSecs(c[ix[k]]) : 0; });
+      out.push(o);
+    });
+    return out;
+  }
+  function ctmHistAgg(list, base) {
+    var a = base || {}; ['inbound', 'outbound', 'offered', 'missed', 'talk', 'hold', 'online', 'session', 'login'].forEach(function (k) { a[k] = 0; });
+    list.forEach(function (r) { ['inbound', 'outbound', 'offered', 'missed', 'talk', 'hold', 'online', 'session', 'login'].forEach(function (k) { a[k] += r[k] || 0; }); });
+    a.talkT = a.talk; a.inbOff = a.inbound; a.days = 0; a.ahtW = a.talk; a.ahtCalls = a.inbound + a.outbound; a.wrap = null;
+    return finish(a);
+  }
+  function ctmHistScope() { var ms = scopeMonths(); return (S.ctmHist || []).filter(function (c) { return ms.indexOf(c.month) >= 0; }); }
   function readTargets(t) {
     var cols = t.cols || [], iY = colIdx(cols, ['year']), iM = colIdx(cols, ['month']), iV = colIdx(cols, ['vob target']), iA = colIdx(cols, ['admit target']), out = {};
     (t.rows || []).forEach(function (row) {
@@ -1179,7 +1201,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       fetchGviz(CFG.REPORT_TAB, 'select *'),
       CFG.SHIFT_TAB ? fetchGviz(CFG.SHIFT_TAB, 'select ' + CFG.SHIFT_COLS.month + ', ' + CFG.SHIFT_COLS.name + ', ' + CFG.SHIFT_COLS.shift + ' where ' + CFG.SHIFT_COLS.name + ' is not null').catch(function (e) { shiftErr = e.message; return null; }) : Promise.resolve(null),
       CFG.ROSTER_TAB ? fetchGviz(CFG.ROSTER_TAB, 'select A, B, C, D, E, F, G, H, I where A is not null').catch(function (e) { S.rosterErr = e.message; return null; }) : Promise.resolve(null),
-      opt(CFG.LIVE_TAB, 'live'), opt(CFG.CONS_TAB, 'cons'), opt(CFG.MAP_TAB, 'map'), opt(CFG.TARGETS_TAB, 'targets'), opt(CFG.HISTORY_TAB, 'hist')
+      opt(CFG.LIVE_TAB, 'live'), opt(CFG.CONS_TAB, 'cons'), opt(CFG.MAP_TAB, 'map'), opt(CFG.TARGETS_TAB, 'targets'), opt(CFG.HISTORY_TAB, 'hist'), opt(CFG.CTM_HISTORY_TAB, 'ctmh')
     ]).then(function (res) {
       var t = res[0], idx = mapColumns(t.cols || []), notes = [];
       if (idx.date == null || idx.name == null) throw new Error('the “' + CFG.REPORT_TAB + '” tab has no Date or User name column');
@@ -1208,6 +1230,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       S.cons = S.cons.concat(hist.filter(function (h) { return !haveM[h.month]; })); if (hist.length) S.consOk = true;
       if (!res[4]) notes.push('The “' + CFG.CONS_TAB + '” tab couldn’t be read (' + (extraErr.cons || 'no data') + '), so VOBs and admits are empty.');
       S.targets = res[6] ? readTargets(res[6]) : {};
+      S.ctmHist = res[8] ? readCtmHist(res[8], nameMap) : [];
       // shifts per agent per month (closest earlier month when a month is missing)
       var known = Array.from(new Set(rows.map(function (r) { return r.name; })));
       S.shiftReady = false;
@@ -1696,9 +1719,23 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     var w = needData(); if (w) return w;
     var rows = scopeRows(), team = agg(rows), agents = byAgent(rows);
     if (!rows.length) {
-      var hc = S.consOk ? consScope() : [];
-      if (hc.length) return notesHTML() + salesStrip(salesAgg(hc), true) +
-        '<div class="note" style="margin:14px 0">' + esc(monthsLabel()) + ' comes from the monthly history (VOBs and admits only). There’s no daily CTM data for it, so calls, time and AHT aren’t shown. See <a href="#sales">VOBs &amp; admits</a> for the agent breakdown.</div>';
+      var hc = S.consOk ? consScope() : [], ch = ctmHistScope();
+      if (hc.length || ch.length) {
+        var ht = ctmHistAgg(ch), hs = {}; salesByAgent(hc).forEach(function (x) { hs[x.name] = x; });
+        var m2 = {}; ch.forEach(function (r) { (m2[r.name] = m2[r.name] || []).push(r); });
+        var hag = Object.keys(m2).map(function (n) { var a = ctmHistAgg(m2[n], { name: n }), x = hs[n]; a.vobRate = x ? x.vobRate : null; a.totalAdmits = x ? x.totalAdmits : null; return a; });
+        var ctmStrip = ch.length ? '<div class="kpi-strip" style="grid-template-columns:repeat(6,minmax(0,1fr));margin-top:14px">' +
+          kpi('Calls handled', int(ht.calls), int(ht.inbound) + ' in · ' + int(ht.outbound) + ' out', '', 'Calls handled\nInbound + outbound, from the ' + CFG.CTM_HISTORY_TAB + ' tab (CTM monthly report).') +
+          kpi('Answer rate', pct(ht.answer), int(ht.offered) + ' offered · ' + int(ht.unanswered) + ' not answered', ht.answer != null && ht.answer < CFG.ANSWER_RATE_TARGET ? 'caution' : '', 'Answer rate\nInbound answered ÷ offered calls.') +
+          kpi('AHT', msf(ht.aht), 'Talk time ÷ calls', ahtTone(ht.aht) === 'bad' ? 'caution' : '', 'AHT\nFor history months: CTM talk time ÷ (inbound + outbound).') +
+          kpi('Talk time', hms(ht.talk), 'All agents, whole month', '', '') +
+          kpi('Utilization', pct(ht.util), 'Talk ÷ login', '', 'Utilization\nTalk time ÷ login time.') +
+          kpi('Occupancy', pct(ht.occ), 'Talk ÷ session', '', 'Occupancy\nTalk time ÷ session time.') + '</div>' : '';
+        var hcols = [COL.name, COL.calls, COL.inbound, COL.outbound, COL.answer, COL.aht, COL.talk, COL.login, SCOL.vobRate, SCOL.totalAdmits, COL.util, COL.occ];
+        return notesHTML() + (hc.length ? salesStrip(salesAgg(hc), true) : '') + ctmStrip +
+          (hag.length ? '<section class="card card-flush" style="margin-top:14px"><div class="card-h" style="padding:14px 16px 0"><h2>By agent</h2><span class="small muted">' + esc(monthsLabel()) + ' · monthly totals from the ' + esc(CFG.CTM_HISTORY_TAB) + ' tab</span></div>' + table('hlb', hcols, hag) + '</section>' : '') +
+          '<div class="note" style="margin:14px 0">' + esc(monthsLabel()) + ' comes from the monthly history: CTM totals from the “' + esc(CFG.CTM_HISTORY_TAB) + '” tab and VOBs/admits from the “' + esc(CFG.HISTORY_TAB) + '” tab. There’s no day-by-day data for it, so per-day averages, wrap-up and the time breakdown aren’t shown.</div>';
+      }
       return notesHTML() + '<div class="card">' + emptyState('No calls for ' + scopeLabel(), 'Pick another period or shift at the top.') + '</div>';
     }
     var maxDay = Math.max.apply(null, agents.map(function (a) { return a.per('login') || 0; }).concat([1]));
@@ -1944,7 +1981,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
   // ---------------- shell ----------------
   function periodOptions() {
     var o = [['thismonth', 'Latest month'], ['lastmonth', 'Month before'], ['last7', 'Last 7 days'], ['last30', 'Last 30 days'], ['all', 'All time']];
-    var months = Array.from(new Set(S.rows.map(function (r) { return monthKey(r.key); }).concat((S.cons || []).map(function (c) { return c.month; })))).sort().reverse();
+    var months = Array.from(new Set(S.rows.map(function (r) { return monthKey(r.key); }).concat((S.cons || []).map(function (c) { return c.month; })).concat((S.ctmHist || []).map(function (c) { return c.month; })))).sort().reverse();
     return o.map(function (x) { return '<option value="' + x[0] + '"' + (S.period === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') +
       (months.length ? '<optgroup label="Months">' + months.map(function (m) { return '<option value="m:' + m + '"' + (S.period === 'm:' + m ? ' selected' : '') + '>' + monthLabel(m) + '</option>'; }).join('') + '</optgroup>' : '') +
       '<option value="custom"' + (S.period === 'custom' ? ' selected' : '') + '>Custom range…</option>';
