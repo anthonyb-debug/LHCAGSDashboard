@@ -36,6 +36,7 @@ window.AGS_CONFIG = {
   REPORT_TAB: 'ctm-report',       // CTM daily email: login, session, online, wrap-up, offered, missed (one row per agent per day)
   LIVE_TAB: 'ctm-live',           // CTM API: inbound (answered), outbound, talk, hold, handle time, AHT — wins for calls and AHT
   CONS_TAB: 'Consolidated',       // Salesforce: Calls VOB, Chat VOB, VOB Rate, admits (month to date, one row per agent per month)
+  HISTORY_TAB: 'History',         // earlier months (same columns as Consolidated); used only for months Consolidated doesn't have
   MAP_TAB: 'Agent Map',           // Philippine Caller <-> CTM User name
   TARGETS_TAB: 'Targets',         // Year, Month, VOB Target, Admit Target
   COLUMN_PINS: {},                // columns are found by their header names in row 1
@@ -56,7 +57,7 @@ window.AGS_CONFIG = {
   MAX_LOGIN_SEC: 14 * 3600,
   REFRESH_SECONDS: 120,
   // VOB watchlist: agents left out (chat-only, team leads, former agents). Use the Philippine Caller name.
-  WATCHLIST_EXCLUDE: ['Bernardo, Sean', 'Magbanua, Rubie', 'Pineda, John Tristan'],
+  WATCHLIST_EXCLUDE: ['Bernardo, Sean', 'Magbanua, Rubie', 'Pineda, John Tristan', 'Pineda, Tristan', 'Robles, Alexander', 'Artazo, Rickter John', 'Sanchez, Rey John', 'Diesta, Pia', 'Dancel, MJ'],
   WATCHLIST_MIN_INBOUND: 1,           // months with fewer inbound calls than this are not judged
   // keyed by the Philippine Caller name on the Agent Map ("Last, First")
   AGENT_PHOTOS: {
@@ -1178,7 +1179,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       fetchGviz(CFG.REPORT_TAB, 'select *'),
       CFG.SHIFT_TAB ? fetchGviz(CFG.SHIFT_TAB, 'select ' + CFG.SHIFT_COLS.month + ', ' + CFG.SHIFT_COLS.name + ', ' + CFG.SHIFT_COLS.shift + ' where ' + CFG.SHIFT_COLS.name + ' is not null').catch(function (e) { shiftErr = e.message; return null; }) : Promise.resolve(null),
       CFG.ROSTER_TAB ? fetchGviz(CFG.ROSTER_TAB, 'select A, B, C, D, E, F, G, H, I where A is not null').catch(function (e) { S.rosterErr = e.message; return null; }) : Promise.resolve(null),
-      opt(CFG.LIVE_TAB, 'live'), opt(CFG.CONS_TAB, 'cons'), opt(CFG.MAP_TAB, 'map'), opt(CFG.TARGETS_TAB, 'targets')
+      opt(CFG.LIVE_TAB, 'live'), opt(CFG.CONS_TAB, 'cons'), opt(CFG.MAP_TAB, 'map'), opt(CFG.TARGETS_TAB, 'targets'), opt(CFG.HISTORY_TAB, 'hist')
     ]).then(function (res) {
       var t = res[0], idx = mapColumns(t.cols || []), notes = [];
       if (idx.date == null || idx.name == null) throw new Error('the “' + CFG.REPORT_TAB + '” tab has no Date or User name column');
@@ -1203,6 +1204,8 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       rows.forEach(function (r) { if (r.ahtSheet == null) { var rc = (r.inbound || 0) + (r.outbound || 0); r.ahtSheet = rc ? ((r.talk || 0) + (r.hold || 0)) / rc : 0; } });
       S.has.ahtSheet = true;
       S.consOk = !!res[4]; S.cons = res[4] ? readCons(res[4], nameMap) : [];
+      var hist = res[7] ? readCons(res[7], nameMap) : [], haveM = {}; S.cons.forEach(function (c) { haveM[c.month] = 1; });
+      S.cons = S.cons.concat(hist.filter(function (h) { return !haveM[h.month]; })); if (hist.length) S.consOk = true;
       if (!res[4]) notes.push('The “' + CFG.CONS_TAB + '” tab couldn’t be read (' + (extraErr.cons || 'no data') + '), so VOBs and admits are empty.');
       S.targets = res[6] ? readTargets(res[6]) : {};
       // shifts per agent per month (closest earlier month when a month is missing)
@@ -1936,7 +1939,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
   // ---------------- shell ----------------
   function periodOptions() {
     var o = [['thismonth', 'Latest month'], ['lastmonth', 'Month before'], ['last7', 'Last 7 days'], ['last30', 'Last 30 days'], ['all', 'All time']];
-    var months = Array.from(new Set(S.rows.map(function (r) { return monthKey(r.key); }))).sort().reverse();
+    var months = Array.from(new Set(S.rows.map(function (r) { return monthKey(r.key); }).concat((S.cons || []).map(function (c) { return c.month; })))).sort().reverse();
     return o.map(function (x) { return '<option value="' + x[0] + '"' + (S.period === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') +
       (months.length ? '<optgroup label="Months">' + months.map(function (m) { return '<option value="m:' + m + '"' + (S.period === 'm:' + m ? ' selected' : '') + '>' + monthLabel(m) + '</option>'; }).join('') + '</optgroup>' : '') +
       '<option value="custom"' + (S.period === 'custom' ? ' selected' : '') + '>Custom range…</option>';
