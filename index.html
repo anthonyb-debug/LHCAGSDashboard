@@ -44,6 +44,7 @@ window.AGS_CONFIG = {
   REPORT_TAB: 'ctm-report',       // CTM daily email: login, session, online, wrap-up, offered, missed (one row per agent per day)
   LIVE_TAB: 'ctm-live',           // CTM API: inbound (answered), outbound, talk, hold, handle time, AHT — wins for calls and AHT
   CONS_TAB: 'Consolidated',       // Salesforce: Calls VOB, Chat VOB, VOB Rate, admits (month to date, one row per agent per month)
+  CONV_MIN_VOBS: 5,               // agents need this many VOBs before their VOB → admit rate is judged
   HISTORY_TAB: 'History',
   CTM_HISTORY_TAB: 'CTM History', // monthly CTM Agent Activity totals for earlier months (calls, talk, login, AHT)         // earlier months (same columns as Consolidated); used only for months Consolidated doesn't have
   MAP_TAB: 'Agent Map',           // Philippine Caller <-> CTM User name
@@ -890,6 +891,15 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
 .rost-wrap table.t td,.rost-wrap table.t th{white-space:nowrap}
 .rost-wrap table.t td{padding-left:8px;padding-right:8px}
 .rost-wrap .sch{padding:2px 7px}
+/* ---------- conversion funnel ---------- */
+.fn-row{display:flex;align-items:stretch;gap:8px;margin-top:10px}
+.fn-tag{width:46px;flex:none;align-self:center;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.fn-step{flex:1 1 0;min-width:0;background:var(--surface-2);border:1px solid var(--line-2);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.fn-step span{font-size:12px;color:var(--muted)} .fn-step b{font-size:20px} .fn-step em{font-style:normal;font-size:11.5px;color:var(--muted)}
+.fn-step.fn-end{background:var(--accent-soft);border-color:transparent}
+.fn-arrow{flex:none;width:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:help}
+.fn-arrow b{font-size:13px;color:var(--accent)} .fn-arrow i{font-style:normal;font-size:18px;color:var(--muted);line-height:1}
+@media (max-width:640px){ .fn-tag{display:none} .fn-arrow{width:44px} .fn-step{padding:8px} .fn-step b{font-size:17px} }
 /* ---------- phone layout ---------- */
 .mtab{display:none}
 @media (max-width:1180px){ .kpi-strip[style]{grid-template-columns:repeat(3,minmax(0,1fr))!important} }
@@ -1540,16 +1550,25 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
   function kpi(label, value, sub, cls, tip, page, d) {
     return '<button class="kpi' + (cls ? ' ' + cls : '') + '"' + (page ? ' data-act="nav" data-page="' + page + '"' : '') + (tip ? ' data-tip="' + esc(tip) + '"' : '') + '><span class="k-label">' + esc(label) + '</span><span class="k-value">' + esc(value) + '</span><span class="k-sub">' + esc(sub) + '</span>' + (d ? '<span class="k-sub">' + d + '</span>' : '') + '</button>';
   }
-  function kpiStrip(a, perAgentDay, prev) {
+  function kpiStrip(a, perAgentDay, prev, histName) {
     var p = prev && prev.rows.length ? agg(prev.rows) : null, lab = prev ? prev.label : '', none = prev && !prev.rows.length ? '<span class="delta flat">No data for ' + esc(lab) + '</span>' : '';
-    function dl(cur, pv, kind, better) { return p ? delta(cur, pv, kind, better, lab) : none; }
+    var hp = null, hf = 1, hlab = '', hlabN = '';
+    if (!p && S.from && S.to && S.from.slice(0, 7) === S.to.slice(0, 7) && (S.ctmHist || []).length) {
+      var pm = prevMonthKey(S.from.slice(0, 7)), hl = S.ctmHist.filter(function (c) { return c.month === pm && (!histName || c.name === histName); });
+      if (hl.length) { hp = ctmHistAgg(hl); var dEnd = +S.to.slice(8, 10), dStart = +S.from.slice(8, 10); hf = (dEnd - dStart + 1) / dimOf(pm); hlab = mon3(pm) + ' (full month)'; hlabN = hf >= 0.999 ? mon3(pm) : mon3(pm) + ' at this point'; none = ''; }
+    }
+    function dl(cur, pv, kind, better) {
+      if (p) return delta(cur, pv, kind, better, lab);
+      if (hp) { var map = { calls: hp.calls * hf, answer: hp.answer, aht: hp.aht, util: hp.util, occ: hp.occ }; var hv = map[dl.k]; if (hv == null) return ''; return delta(cur, kind === 'n' ? Math.round(hv) : hv, kind, better, kind === 'n' ? hlabN : hlab); }
+      return none;
+    }
     return '<div class="kpi-strip">' +
-      kpi('Calls handled', int(a.calls), int(a.inbound) + ' in · ' + int(a.outbound) + ' out', '', 'Calls handled\nInbound calls + outbound calls.', 'agents', dl(a.calls, p && p.calls, 'n', 0)) +
-      kpi('Answer rate', pct(a.answer), a.offered != null ? int(a.offered) + ' offered · ' + int(Math.max(0, a.unanswered)) + ' not answered' : 'Offered calls column missing', a.answer != null && a.answer < CFG.ANSWER_RATE_TARGET ? 'caution' : '', 'Answer rate\nInbound calls ÷ offered calls. Target ' + pct(CFG.ANSWER_RATE_TARGET, 0) + '.', '', dl(a.answer, p && p.answer, 'pts', 1)) +
-      kpi('Avg handle time', msf(a.aht), 'Target ' + msf(CFG.AHT_TARGET_SEC), ahtTone(a.aht) === 'bad' ? 'alert' : ahtTone(a.aht) === 'warn' ? 'caution' : '', ahtTip(), '', dl(a.aht, p && p.aht, 'ms', -1)) +
-      kpi('Utilization', pct(a.util), 'Talk ÷ login time', '', 'Utilization\nShare of logged-in time spent talking.', 'time', dl(a.util, p && p.util, 'pts', 1)) +
-      kpi('Occupancy', pct(a.occ), 'Talk ÷ session time', '', 'Occupancy\nShare of available time spent talking.', 'time', dl(a.occ, p && p.occ, 'pts', 1)) +
-      kpi('Work time per day', hms(a.per('work')), a.days ? 'Session + wrap-up' + (CFG.COUNT_MEETINGS_AS_WORK && S.has.meeting ? ' + meetings' : '') + ' · ' + plural(a.days, perAgentDay ? 'agent-day' : 'day') : 'No days worked', '', workTip(), 'time', dl(a.per('work'), p && p.per('work'), 't', 1)) +
+      kpi('Calls handled', int(a.calls), int(a.inbound) + ' in · ' + int(a.outbound) + ' out', '', 'Calls handled\nInbound calls + outbound calls.', 'agents', (dl.k = 'calls', dl(a.calls, p && p.calls, 'n', 0))) +
+      kpi('Answer rate', pct(a.answer), a.offered != null ? int(a.offered) + ' offered · ' + int(Math.max(0, a.unanswered)) + ' not answered' : 'Offered calls column missing', a.answer != null && a.answer < CFG.ANSWER_RATE_TARGET ? 'caution' : '', 'Answer rate\nInbound calls ÷ offered calls. Target ' + pct(CFG.ANSWER_RATE_TARGET, 0) + '.', '', (dl.k = 'answer', dl(a.answer, p && p.answer, 'pts', 1))) +
+      kpi('Avg handle time', msf(a.aht), 'Target ' + msf(CFG.AHT_TARGET_SEC), ahtTone(a.aht) === 'bad' ? 'alert' : ahtTone(a.aht) === 'warn' ? 'caution' : '', ahtTip(), '', (dl.k = 'aht', dl(a.aht, p && p.aht, 'ms', -1))) +
+      kpi('Utilization', pct(a.util), 'Talk ÷ login time', '', 'Utilization\nShare of logged-in time spent talking.', 'time', (dl.k = 'util', dl(a.util, p && p.util, 'pts', 1))) +
+      kpi('Occupancy', pct(a.occ), 'Talk ÷ session time', '', 'Occupancy\nShare of available time spent talking.', 'time', (dl.k = 'occ', dl(a.occ, p && p.occ, 'pts', 1))) +
+      kpi('Work time per day', hms(a.per('work')), a.days ? 'Session + wrap-up' + (CFG.COUNT_MEETINGS_AS_WORK && S.has.meeting ? ' + meetings' : '') + ' · ' + plural(a.days, perAgentDay ? 'agent-day' : 'day') : 'No days worked', '', workTip(), 'time', (dl.k = 'work', dl(a.per('work'), p && p.per('work'), 't', 1))) +
       '</div>';
   }
   function teamSplit(a) {
@@ -1608,7 +1627,31 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     var a = base || {}; ['inbound', 'callsVOB', 'chatVOB', 'admitCalls', 'admitChats', 'totalAdmits'].forEach(function (k) { a[k] = 0; });
     list.forEach(function (c) { ['inbound', 'callsVOB', 'chatVOB', 'admitCalls', 'admitChats', 'totalAdmits'].forEach(function (k) { a[k] += c[k] || 0; }); });
     a.vobs = a.callsVOB + a.chatVOB; a.vobRate = a.inbound ? a.callsVOB / a.inbound * 100 : null;
+    a.conv = a.vobs ? a.totalAdmits / a.vobs : null; a.callConv = a.callsVOB ? a.admitCalls / a.callsVOB : null; a.chatConv = a.chatVOB ? a.admitChats / a.chatVOB : null;
     return a;
+  }
+  function prevMonthKey(m) { var y = +m.slice(0, 4), mo = +m.slice(5, 7) - 1; if (!mo) { mo = 12; y--; } return y + '-' + pad2(mo); }
+  function dimOf(m) { return new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate(); }
+  function mon3(m) { return MONTHS[+m.slice(5, 7) - 1].slice(0, 3); }
+  // where the single selected month stands: day of the month the data runs through
+  function monthProgress(list) {
+    var ms = scopeMonths(); if (ms.length !== 1) return null;
+    var m = ms[0], dim = dimOf(m), asOf = (list || []).reduce(function (x, c) { return c.asOf && c.asOf > x ? c.asOf : x; }, '');
+    var day = asOf && asOf.slice(0, 7) === m ? +asOf.slice(8, 10) : dim;
+    return { m: m, day: day, dim: dim, done: day >= dim };
+  }
+  // last month's VOBs/admits, scaled to the same point of the month when this month is still running
+  function prevSales(list, name) {
+    var p = monthProgress(list); if (!p) return null;
+    var pm = prevMonthKey(p.m), pl = S.cons.filter(function (c) { return c.month === pm && (!name || c.name === name); });
+    if (!pl.length) return null;
+    var a = salesAgg(pl), f = p.done ? 1 : p.day / dimOf(pm);
+    return { a: a, f: f, rateLabel: mon3(pm), cntLabel: p.done ? mon3(pm) : mon3(pm) + ' at this point', m: pm };
+  }
+  function forecast(list, a) {
+    var p = monthProgress(list); if (!p || p.done || !p.day) return null;
+    var k = p.dim / p.day;
+    return { admits: Math.round(a.totalAdmits * k), vobs: Math.round(a.vobs * k), day: p.day, dim: p.dim };
   }
   function salesByAgent(list) { var m = {}; list.forEach(function (c) { (m[c.name] = m[c.name] || []).push(c); }); return Object.keys(m).map(function (n) { return salesAgg(m[n], { name: n }); }); }
   function vobTarget() { var ms = scopeMonths(); return targetFor(ms.length ? ms[ms.length - 1] : todayKey().slice(0, 7)).vob; }
@@ -1626,14 +1669,31 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     }
     return { cls: ms[ms.length - 1] < cur ? 'alert' : 'caution', text: (target - total) + ' short of the goal' };
   }
-  function salesStrip(team, link) {
+  function salesStrip(team, link, list) {
     var tg = vobTarget(), at = admitTarget(), pace = admitPace(team.totalAdmits, at), rt = rateTone(team.vobRate, tg), pg = link ? 'sales' : '';
-    return '<div class="kpi-strip" style="grid-template-columns:repeat(5,minmax(0,1fr))">' +
-      kpi('Admits', int(team.totalAdmits), at != null ? 'of ' + int(at) + ' goal · ' + pace.text : pace.text, pace.cls, 'Admits\nFrom the ' + CFG.CONS_TAB + ' tab (Salesforce), month to date. Goal from the ' + CFG.TARGETS_TAB + ' tab.', pg) +
-      kpi('VOB rate', ratePct(team.vobRate), 'Target ' + ratePct(tg) + ' · ' + int(team.callsVOB) + ' VOBs ÷ ' + int(team.inbound) + ' inbound', rt === 'bad' ? 'alert' : rt === 'warn' ? 'caution' : '', 'VOB rate\nVOBs from calls ÷ inbound calls answered. Target from the ' + CFG.TARGETS_TAB + ' tab.', pg) +
-      kpi('VOBs', int(team.vobs), int(team.callsVOB) + ' from calls · ' + int(team.chatVOB) + ' from chats', '', 'VOBs\nVerifications of benefits, from the ' + CFG.CONS_TAB + ' tab.', pg) +
+    list = list || consScope();
+    var pv = prevSales(list), fc = forecast(list, team);
+    var dN = function (cur, k) { return pv ? delta(cur, Math.round(pv.a[k] * pv.f), 'n', 1, pv.cntLabel) : ''; };
+    var dR = pv && team.vobRate != null && pv.a.vobRate != null ? delta(team.vobRate / 100, pv.a.vobRate / 100, 'pts', 1, pv.rateLabel) : '';
+    var fcTile = fc ? kpi('Month-end forecast', int(fc.admits) + ' admits',
+        at != null ? (fc.admits >= at ? 'Meets the ' + int(at) + ' goal' : int(at - fc.admits) + ' short of the ' + int(at) + ' goal') + ' · ~' + int(fc.vobs) + ' VOBs' + (fc.day < 7 ? ' · early estimate' : '') : '~' + int(fc.vobs) + ' VOBs at this pace' + (fc.day < 7 ? ' · early estimate' : ''),
+        at != null && fc.admits < at ? 'caution' : '', 'Month-end forecast\nAdmits so far × ' + fc.dim + ' days ÷ ' + fc.day + ' days elapsed (through day ' + fc.day + ' of ' + fc.dim + '). A straight-line estimate: it assumes the rest of the month runs at the same pace, so it swings a lot in the first week.', pg)
+      : (pv ? kpi('Last month', int(pv.a.totalAdmits) + ' admits', monthLabel(pv.m) + ' · ' + ratePct(pv.a.vobRate) + ' VOB rate · ' + int(pv.a.vobs) + ' VOBs', '', 'Last month\nThe full previous month, from the ' + CFG.CONS_TAB + ' tab.', pg) : '');
+    return '<div class="kpi-strip" style="grid-template-columns:repeat(' + (fcTile ? 6 : 5) + ',minmax(0,1fr))">' +
+      kpi('Admits', int(team.totalAdmits), at != null ? 'of ' + int(at) + ' goal · ' + pace.text : pace.text, pace.cls, 'Admits\nFrom the ' + CFG.CONS_TAB + ' tab (Salesforce), month to date. Goal from the ' + CFG.TARGETS_TAB + ' tab.' + (pv && pv.f < 1 ? '\nCompared with last month scaled to the same point (' + Math.round(pv.f * 100) + '% of ' + monthLabel(pv.m) + ').' : ''), pg, dN(team.totalAdmits, 'totalAdmits')) +
+      fcTile +
+      kpi('VOB rate', ratePct(team.vobRate), 'Target ' + ratePct(tg) + ' · ' + int(team.callsVOB) + ' VOBs ÷ ' + int(team.inbound) + ' inbound', rt === 'bad' ? 'alert' : rt === 'warn' ? 'caution' : '', 'VOB rate\nVOBs from calls ÷ inbound calls answered. Target from the ' + CFG.TARGETS_TAB + ' tab.' + (pv ? '\nCompared with ' + monthLabel(pv.m) + '’s full-month rate.' : ''), pg, dR) +
+      kpi('VOBs', int(team.vobs), int(team.callsVOB) + ' from calls · ' + int(team.chatVOB) + ' from chats', '', 'VOBs\nVerifications of benefits, from the ' + CFG.CONS_TAB + ' tab.', pg, dN(team.vobs, 'vobs')) +
       kpi('Admits from calls', int(team.admitCalls), team.totalAdmits ? pct(team.admitCalls / team.totalAdmits, 0) + ' of admits' : '—', '', '', pg) +
       kpi('Admits from chats', int(team.admitChats), team.totalAdmits ? pct(team.admitChats / team.totalAdmits, 0) + ' of admits' : '—', '', '', pg) + '</div>';
+  }
+  // ---- conversion funnel ----
+  function funnelHTML(t) {
+    var step = function (label, v, sub, cls) { return '<div class="fn-step' + (cls ? ' ' + cls : '') + '"><span>' + esc(label) + '</span><b>' + esc(v) + '</b>' + (sub ? '<em>' + esc(sub) + '</em>' : '') + '</div>'; };
+    var arrow = function (p, tip) { return '<div class="fn-arrow" data-tip="' + esc(tip) + '"><b>' + esc(p) + '</b><i>→</i></div>'; };
+    return '<div class="fn-row"><div class="fn-tag">Calls</div>' + step('Inbound answered', int(t.inbound)) + arrow(ratePct(t.vobRate), 'VOB rate\nCalls VOB ÷ inbound') + step('Calls VOB', int(t.callsVOB)) + arrow(t.callConv == null ? '—' : pct(t.callConv, 0), 'Call conversion\nAdmits from calls ÷ calls VOB') + step('Admits from calls', int(t.admitCalls), '', 'fn-end') + '</div>' +
+      '<div class="fn-row"><div class="fn-tag">Chats</div>' + step('Chat VOB', int(t.chatVOB)) + arrow(t.chatConv == null ? '—' : pct(t.chatConv, 0), 'Chat conversion\nAdmits from chats ÷ chat VOB') + step('Admits from chats', int(t.admitChats), '', 'fn-end') + '</div>' +
+      '<div class="fn-row"><div class="fn-tag">All</div>' + step('All VOBs', int(t.vobs)) + arrow(t.conv == null ? '—' : pct(t.conv, 0), 'VOB → admit\nTotal admits ÷ all VOBs') + step('Total admits', int(t.totalAdmits), '', 'fn-end') + '</div>';
   }
   var SCOL = {
     inbound: { k: 'inbound', label: 'Inbound', num: 1, val: function (r) { return r.inbound; }, fmt: int, tip: 'Inbound calls answered\nThe Inbound column of the Consolidated tab (from ctm-live).' },
@@ -1642,7 +1702,11 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     chatVOB: { k: 'chatVOB', label: 'VOBs (chats)', num: 1, val: function (r) { return r.chatVOB; }, fmt: int },
     admitCalls: { k: 'admitCalls', label: 'Admits (calls)', num: 1, val: function (r) { return r.admitCalls; }, fmt: int },
     admitChats: { k: 'admitChats', label: 'Admits (chats)', num: 1, val: function (r) { return r.admitChats; }, fmt: int },
-    totalAdmits: { k: 'totalAdmits', label: 'Total admits', num: 1, val: function (r) { return r.totalAdmits; }, fmt: int }
+    totalAdmits: { k: 'totalAdmits', label: 'Total admits', num: 1, val: function (r) { return r.totalAdmits; }, fmt: int },
+    conv: { k: 'conv', label: 'VOB → admit', num: 1, val: function (r) { return r.conv; }, fmt: function (v) { return v == null ? '—' : pct(v, 0); }, cls: function (r) { var t = S._teamConv; return r.conv == null || t == null || r.vobs < CFG.CONV_MIN_VOBS ? '' : r.conv >= t ? 'g-ok' : r.conv >= t * 0.5 ? 'g-warn' : 'g-bad'; }, tip: 'VOB → admit\nTotal admits ÷ all VOBs (calls + chats) in the period. Admits are counted by Close Date, so an admit can come from a VOB made the month before.' },
+    callConv: { k: 'callConv', label: 'Call conv.', num: 1, val: function (r) { return r.callConv; }, fmt: function (v) { return v == null ? '—' : pct(v, 0); }, tip: 'Call conversion\nAdmits from calls ÷ calls VOB.' },
+    chatConv: { k: 'chatConv', label: 'Chat conv.', num: 1, val: function (r) { return r.chatConv; }, fmt: function (v) { return v == null ? '—' : pct(v, 0); }, tip: 'Chat conversion\nAdmits from chats ÷ chat VOB.' },
+    fcAdmits: { k: 'fcAdmits', label: 'Forecast admits', num: 1, val: function (r) { return r.fcAdmits; }, fmt: function (v) { return v == null ? '—' : int(v); }, tip: 'Forecast admits\nThis agent’s admits so far, projected to the end of the month at the same pace.' }
   };
   PAGES.sales = function () {
     var w = needData(); if (w) return w;
@@ -1662,8 +1726,16 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       SCOL.inbound, SCOL.callsVOB,
       { k: 'vobRate', label: 'VOB rate', num: 1, val: function (r) { return r.vobRate; }, fmt: function (v) { return ratePct(v); }, cls: function (r) { var t = rateTone(r.vobRate, r.vobGoal); return t === 'ok' ? 'g-ok' : t === 'warn' ? 'g-warn' : t === 'bad' ? 'g-bad' : ''; } },
       { k: 'vobGoal', label: 'VOB target', num: 1, val: function (r) { return r.vobGoal; }, fmt: function (v) { return ratePct(v); } }, SCOL.chatVOB];
-    var cols = [COL.name, SCOL.inbound, SCOL.callsVOB, SCOL.vobRate, SCOL.chatVOB, SCOL.admitCalls, SCOL.admitChats, SCOL.totalAdmits];
-    return notesHTML() + head + salesStrip(team, false) +
+    var fc = forecast(list, team); S._teamConv = team.conv;
+    agents.forEach(function (a) { a.fcAdmits = fc ? Math.round(a.totalAdmits * fc.dim / fc.day) : null; });
+    var cols = [COL.name, SCOL.inbound, SCOL.callsVOB, SCOL.vobRate, SCOL.chatVOB, SCOL.admitCalls, SCOL.admitChats, SCOL.totalAdmits, SCOL.conv, SCOL.callConv, SCOL.chatConv].concat(fc ? [SCOL.fcAdmits] : []);
+    if (fc) team.fcAdmits = fc.admits;
+    var lowConv = agents.filter(function (a) { return a.vobs >= CFG.CONV_MIN_VOBS && team.conv != null && a.conv != null && a.conv < team.conv * 0.5; }).sort(function (a, b) { return a.conv - b.conv; });
+    var funnelCard = '<section class="card"><div class="card-h"><h2>Conversion funnel</h2><span class="small muted">' + esc(monthsLabel()) + ' · team</span></div>' + funnelHTML(team) +
+      '<div class="card-h" style="margin-top:16px"><h3 style="margin:0;font-size:14px">Low VOB → admit conversion</h3><span class="small muted">Under half the team rate (' + (team.conv == null ? '—' : pct(team.conv, 0)) + ') · ' + CFG.CONV_MIN_VOBS + '+ VOBs</span></div>' +
+      (lowConv.length ? '<ul class="ledger">' + lowConv.map(function (a) { return '<li data-sev="Medium"><span class="rail"></span><div class="l-body"><div class="l-type"><span class="sev">Coach</span>' + esc(a.name) + '</div><div class="l-meta"><b>' + pct(a.conv, 0) + '</b> of VOBs became admits · ' + int(a.vobs) + ' VOBs → ' + int(a.totalAdmits) + ' admits</div></div><div class="l-act"><button class="btn btn-sm" data-act="openAgent" data-name="' + esc(a.name) + '">Open</button></div></li>'; }).join('') + '</ul>'
+        : '<p class="muted small" style="margin:6px 0 0">Everyone with ' + CFG.CONV_MIN_VOBS + '+ VOBs converts at least half as well as the team.</p>') + '</section>';
+    return notesHTML() + head + salesStrip(team, false, list) + funnelCard +
       '<div class="g-main"><section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>By agent</h2><span class="small muted">' + esc(monthsLabel()) + ' · click an agent for their scorecard</span></div>' + table('sales', cols, agents, { click: 'openAgent', foot: team }) + '</section>' +
       '<section class="card"><div class="card-h"><h2>Below the VOB target</h2><span class="small muted">Target ' + ratePct(tg) + '</span></div>' + belowHTML + '</section></div>' +
       '<section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>Month by month</h2><span class="small muted">Every month on the ' + esc(CFG.CONS_TAB) + ' tab</span></div>' + table('smonth', mcols, months) + '</section>';
@@ -1672,10 +1744,13 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     if (!S.consOk) return '';
     var list = consScope(name), a = salesAgg(list), tg = vobTarget();
     if (!list.length) return '<section class="card"><div class="card-h"><h2>VOBs and admits</h2><span class="small muted">' + esc(monthsLabel()) + '</span></div><p class="muted small" style="margin:0">No VOBs or admits for ' + esc(name) + ' in ' + esc(monthsLabel()) + '.</p></section>';
-    var t = rateTone(a.vobRate, tg);
+    var t = rateTone(a.vobRate, tg), fc = forecast(list, a), pv = prevSales(list, name);
+    var extra = '<div><b>' + (a.conv == null ? '—' : pct(a.conv, 0)) + '</b><span>VOB → admit' + (S.cons.length ? '' : '') + '</span></div>' +
+      (fc ? '<div><b>' + int(fc.admits) + '</b><span>Forecast admits by month-end</span></div>' : '') +
+      (pv ? '<div><b>' + int(pv.a.totalAdmits) + ' · ' + ratePct(pv.a.vobRate) + '</b><span>' + esc(monthLabel(pv.m)) + ': admits · VOB rate</span></div>' : '');
     return '<section class="card"><div class="card-h"><h2>VOBs and admits</h2><span class="small muted">' + esc(monthsLabel()) + ', month to date · from the ' + esc(CFG.CONS_TAB) + ' tab</span></div><div class="stats">' +
       '<div><b>' + int(a.totalAdmits) + '</b><span>Total admits</span></div><div><b>' + int(a.admitCalls) + '</b><span>Admits from calls</span></div><div><b>' + int(a.admitChats) + '</b><span>Admits from chats</span></div>' +
-      '<div><b class="' + (t === 'ok' ? 'g-ok' : t === 'warn' ? 'g-warn' : t === 'bad' ? 'g-bad' : '') + '">' + ratePct(a.vobRate) + '</b><span>VOB rate · target ' + ratePct(tg) + '</span></div><div><b>' + int(a.callsVOB) + '</b><span>VOBs from calls</span></div><div><b>' + int(a.chatVOB) + '</b><span>VOBs from chats</span></div></div></section>';
+      '<div><b class="' + (t === 'ok' ? 'g-ok' : t === 'warn' ? 'g-warn' : t === 'bad' ? 'g-bad' : '') + '">' + ratePct(a.vobRate) + '</b><span>VOB rate · target ' + ratePct(tg) + '</span></div><div><b>' + int(a.callsVOB) + '</b><span>VOBs from calls</span></div><div><b>' + int(a.chatVOB) + '</b><span>VOBs from chats</span></div>' + extra + '</div></section>';
   }
 
   // ---------------- VOB watchlist ----------------
@@ -1788,7 +1863,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     agents.forEach(function (a) { var x = sm[a.name]; a.totalAdmits = x ? x.totalAdmits : null; a.vobRate = x ? x.vobRate : null; });
     var st = salesAgg(consScope()); team.totalAdmits = st.totalAdmits; team.vobRate = st.vobRate;
     var lbCols = [COL.name, COL.calls, COL.inbound, COL.outbound, COL.answer, COL.aht, COL.talk, COL.login, SCOL.vobRate, SCOL.totalAdmits, COL.util, COL.occ];
-    return notesHTML() + checksNote(rows) + (S.consOk ? salesStrip(st, true) : '') + kpiStrip(team, true, prevRows()) +
+    return notesHTML() + checksNote(rows) + (S.consOk ? salesStrip(st, true, consScope()) : '') + kpiStrip(team, true, prevRows()) +
       '<div class="g-main"><section class="card"><div class="card-h"><h2>Where logged-in time went ' + infoTip('Average day per agent\nEach bar is one agent’s average logged-in day. Talk, online, wrap-up' + (CFG.COUNT_MEETINGS_AS_WORK && S.has.meeting ? ' and meetings' : '') + ' are work time; the grey part is other statuses such as breaks, lunch and away.') + '</h2><span class="small muted">' + esc(scopeLabel()) + '</span></div>' +
       (S.has.login ? legend() + '<div>' + perAgent + '</div>' + teamSplit(team) : emptyState('Login time isn’t in the sheet', 'Add the Login time, Session time, Online and Wrap-up total columns to see this.')) + '</section>' +
       '<section class="card"><div class="card-h"><h2>Needs a look</h2><span class="small muted">Targets: ' + msf(CFG.AHT_TARGET_SEC) + ' AHT · ' + pct(CFG.ANSWER_RATE_TARGET, 0) + ' answered</span></div>' + attention(agents) + '</section></div>' +
@@ -1822,7 +1897,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     var dayRows = rows.map(dayObj);
     var cols = [{ k: 'date', label: 'Date', val: function (r) { return r.date; }, fmt: function (v) { return fmtDow(v); } },
       COL.login, COL.session, COL.online, COL.talkT, COL.wrap].concat(S.has.meeting ? [COL.meeting] : []).concat([COL.other]).concat(dayCols()).concat([COL.calls, COL.answer, COL.aht, COL.bar]);
-    return head + agentSalesCard(name) + kpiStrip(a, false, prevRows(function (r) { return r.name === name; })) +
+    return head + agentSalesCard(name) + kpiStrip(a, false, prevRows(function (r) { return r.name === name; }), name) +
       '<section class="card"><div class="card-h"><h2>Average day</h2><span class="small muted">' + plural(a.days, 'day') + ' worked' + (a.excludedDays ? ' · ' + a.excludedDays + ' left out for data problems' : '') + '</span></div>' + legend() +
       stack(avgDay(a), { big: true, title: 'Average day: logged in ' + hms(a.per('login')) }) + teamSplit(a) +
       '</section>' +
