@@ -52,7 +52,13 @@ window.AGS_CONFIG = {
   COLUMN_PINS: {},                // columns are found by their header names in row 1
   SHIFT_TAB: '',                  // Legacy has no shift tab: the shift filter is off
   SHIFT_COLS: { month: 'A', name: 'B', shift: 'H' },
-  ROSTER_TAB: '',                 // Legacy has no Roster tab: the Roster page is hidden
+  // Shifts, picked by the hour a schedule starts (Eastern). from/to = start hours, 24h clock.
+  SHIFTS: [
+    { key: 'DAY',   kind: 'day',   label: '8AM – 5PM EST',  short: 'Day',   from: 6,  to: 15 },
+    { key: 'MID',   kind: 'mid',   label: '5PM – 2AM EST',  short: 'Mid',   from: 15, to: 21 },
+    { key: 'NIGHT', kind: 'night', label: '11PM – 8AM EST', short: 'Night', from: 21, to: 6 }
+  ],
+  ROSTER_TAB: 'Roster',           // A Agent, B Hire Date, C–I Monday–Sunday schedule (Eastern time); also gives each agent's shift
   SCHEDULE_TIMEZONE: 'America/New_York',
   NEW_HIRE_DAYS: 90,
   AHT_TARGET_SEC: 2 * 60,             // 2:00
@@ -872,6 +878,8 @@ table.t td .delta{white-space:nowrap}
 .sch.night{background:var(--navy-800);color:#E4E9F1}
 .sch.rest{background:var(--neutral-soft);color:var(--muted);font-weight:500}
 .sch.other{background:var(--warn-soft);color:var(--warn)}
+.sch.mid{background:#FFF1DB;color:#8A4B00} .sch-dot.mid{background:#FFF1DB;border:1px solid #D98A1F}
+:root[data-theme="dark"] .sch.mid{background:#4A3413;color:#FFD9A0}
 :root[data-theme="dark"] .sch.night{background:#3B2F6B;color:#DCD6FF}
 :root[data-theme="dark"] .sch-dot.night{background:#3B2F6B}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .sch.night{background:#3B2F6B;color:#DCD6FF}}
@@ -1121,7 +1129,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
   function estShift(v) {
     var s = String(v || '').toLowerCase().replace(/\s+/g, ''); if (!s) return '';
     var m = s.match(/^(\d{1,2})(?::\d{2})?(am|pm)/);
-    if (m) { var h = (+m[1] % 12) + (m[2] === 'pm' ? 12 : 0); return h >= 6 && h < 18 ? 'DAY' : 'NIGHT'; }
+    if (m) { var h = (+m[1] % 12) + (m[2] === 'pm' ? 12 : 0); return shiftDefOfHour(h).key; }
     if (/day|morning/.test(s)) return 'DAY'; if (/night|mid|grave/.test(s)) return 'NIGHT'; return '';
   }
   function monthOfCell(c) {
@@ -1238,7 +1246,10 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     return { vob: t && t.vob != null ? t.vob : prior && prior.vob != null ? prior.vob : CFG.DEFAULT_VOB_TARGET, admit: t && t.admit != null ? t.admit : prior ? prior.admit : null };
   }
 
-  var SHIFT_LABEL = { all: 'All shifts', DAY: '9AM – 6PM EST', NIGHT: '12AM – 9AM EST' };
+  var SHIFT_LABEL = { all: 'All shifts' }; CFG.SHIFTS.forEach(function (d) { SHIFT_LABEL[d.key] = d.label; });
+  function shiftDefOfHour(h) { return CFG.SHIFTS.filter(function (d) { return d.from <= d.to ? h >= d.from && h < d.to : h >= d.from || h < d.to; })[0] || CFG.SHIFTS[0]; }
+  function shiftDef(key) { return CFG.SHIFTS.filter(function (d) { return d.key === key; })[0] || null; }
+  function isShiftKind(k) { return CFG.SHIFTS.some(function (d) { return d.kind === k; }); }
 
   function load(silent) {
     if (S.loading) return;
@@ -1287,7 +1298,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       // the Roster: hire dates and the weekly schedule
       S.rosterOk = !!res[2]; S.roster = res[2] ? parseRoster(res[2], known) : [];
       if (CFG.ROSTER_TAB && !res[2]) notes.push('The “' + CFG.ROSTER_TAB + '” tab couldn’t be read (' + (S.rosterErr || 'no data') + '), so the Roster page is empty.');
-      var rosterShift = {}; S.roster.forEach(function (a) { if (a.shift === 'DAY' || a.shift === 'NIGHT') rosterShift[a.name] = a.shift; });
+      var rosterShift = {}; S.roster.forEach(function (a) { if (a.shift && shiftDef(a.shift)) rosterShift[a.name] = a.shift; });
       var list = {};
       if (res[1]) {
         var byMonth = {};
@@ -1757,7 +1768,13 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
   function quarterOf(m) { return m.slice(0, 4) + '-Q' + (Math.floor((+m.slice(5, 7) - 1) / 3) + 1); }
   function quarterMonths(q) { var y = q.slice(0, 4), n = +q.slice(6); return [1, 2, 3].map(function (i) { return y + '-' + pad2((n - 1) * 3 + i); }); }
   function quarterLabel(q) { var n = +q.slice(6); return 'Q' + n + ' ' + q.slice(0, 4) + ' (' + MONTHS[(n - 1) * 3].slice(0, 3) + '–' + MONTHS[(n - 1) * 3 + 2].slice(0, 3) + ')'; }
-  function wlRows() { return S.cons.filter(function (c) { return CFG.WATCHLIST_EXCLUDE.indexOf(c.name) < 0; }); }
+  function wlRows() {
+    var rows = S.cons.filter(function (c) { return CFG.WATCHLIST_EXCLUDE.indexOf(c.name) < 0; });
+    if (!S.rosterOk || !S.roster.length) return rows;
+    var names = Array.from(new Set(S.cons.map(function (c) { return c.name; }))), team = {};
+    S.roster.forEach(function (a) { team[names.indexOf(a.name) >= 0 ? a.name : matchName(a.raw || a.name, names)] = 1; });
+    return rows.filter(function (c) { return team[c.name]; });
+  }
   function watchData() {
     var rows = wlRows(), months = Array.from(new Set(rows.map(function (c) { return c.month; }))).sort();
     if (!months.length) return { months: [], agents: [], coach: [], mBelow: [], qBelow: [] };
@@ -1827,7 +1844,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       '<section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>VOB rate by agent</h2><span class="small muted">' + esc(monthLabel(S.wlMonth)) + ' and ' + esc(quarterLabel(S.wlQuarter)) + ' · click an agent for their scorecard</span></div>' +
       (list.length ? table('wl', cols, list, { click: 'openAgent' }) : '<div class="empty"><strong>Nobody is below the target</strong>Every agent is at or above ' + ratePct(D.tM) + ' this month and ' + ratePct(D.tQ) + ' this quarter.</div>') + '</section>' +
       '<section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>Every month</h2><span class="small muted">Green at or above that month’s target · amber within 0.5 pts · red below</span></div>' + table('wlgrid', gridCols, gridRows, { click: 'openAgent' }) + '</section>' +
-      '<p class="small muted">Left out of the watchlist: ' + esc(CFG.WATCHLIST_EXCLUDE.join(', ') || 'nobody') + ' (WATCHLIST_EXCLUDE in the configuration block).</p>';
+      '<p class="small muted">' + (S.rosterOk && S.roster.length ? 'Only agents on the “' + esc(CFG.ROSTER_TAB) + '” tab are shown (the current team); former agents’ numbers stay on VOBs &amp; admits. ' : 'Left out of the watchlist: ' + esc(CFG.WATCHLIST_EXCLUDE.join(', ') || 'nobody') + ' (WATCHLIST_EXCLUDE in the configuration block).') + '</p>';
   };
 
   PAGES.overview = function () {
@@ -2025,7 +2042,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     var m = l.match(/^(\d{1,2})(?::(\d{2}))?(am|pm)(?:-|–|—|to)(\d{1,2})(?::(\d{2}))?(am|pm)/);
     if (m) {
       var h = (+m[1] % 12) + (m[3] === 'pm' ? 12 : 0), lab = function (hh, mm, ap) { return +hh + (mm && mm !== '00' ? ':' + mm : '') + ap.toUpperCase(); };
-      return { kind: h >= 6 && h < 18 ? 'day' : 'night', label: lab(m[1], m[2], m[3]) + '–' + lab(m[4], m[5], m[6]), raw: s };
+      return { kind: shiftDefOfHour(h).kind, label: lab(m[1], m[2], m[3]) + '–' + lab(m[4], m[5], m[6]), raw: s };
     }
     return { kind: 'other', label: s, raw: s };
   }
@@ -2035,10 +2052,11 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       var c = r.c || [], raw = cText(c[0]); if (!raw) return;
       var name = matchName(raw, known), hc = c[1], hd = hc ? gDate(typeof hc.v === 'string' ? hc.v : hc.f) || gDate(hc.f) : null;
       var days = [2, 3, 4, 5, 6, 7, 8].map(function (i) { return parseSched(cText(c[i])); });
-      var cnt = { day: 0, night: 0 }; days.forEach(function (d) { if (cnt[d.kind] != null) cnt[d.kind]++; });
-      var labels = Array.from(new Set(days.filter(function (d) { return d.kind === 'day' || d.kind === 'night'; }).map(function (d) { return d.label; })));
-      out.push({ name: name, hire: hd ? dayKey(hd) : null, days: days, on: cnt.day + cnt.night, rest: days.filter(function (d) { return d.kind === 'rest'; }).length,
-        shift: cnt.day && !cnt.night ? 'DAY' : cnt.night && !cnt.day ? 'NIGHT' : cnt.day || cnt.night ? (cnt.day >= cnt.night ? 'DAY' : 'NIGHT') : '', mixed: !!(cnt.day && cnt.night), labels: labels });
+      var cnt = {}; CFG.SHIFTS.forEach(function (d) { cnt[d.kind] = 0; }); days.forEach(function (d) { if (cnt[d.kind] != null) cnt[d.kind]++; });
+      var labels = Array.from(new Set(days.filter(function (d) { return isShiftKind(d.kind); }).map(function (d) { return d.label; })));
+      var on = 0, best = null, kinds = 0; CFG.SHIFTS.forEach(function (d) { on += cnt[d.kind]; if (cnt[d.kind]) kinds++; if (cnt[d.kind] && (!best || cnt[d.kind] > cnt[best.kind])) best = d; });
+      out.push({ name: name, raw: raw, hire: hd ? dayKey(hd) : null, days: days, on: on, rest: days.filter(function (d) { return d.kind === 'rest'; }).length,
+        shift: best ? best.key : '', mixed: kinds > 1, labels: labels });
     });
     return out;
   }
@@ -2057,7 +2075,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
   }
   function isNewHire(a) { var n = tenureDays(a.hire); return n != null && n >= 0 && n < CFG.NEW_HIRE_DAYS; }
   function schChip(d) { return d.kind === 'none' ? '<span class="muted">—</span>' : '<span class="sch ' + d.kind + '" title="' + esc(d.raw) + '">' + esc(d.label) + '</span>'; }
-  function shiftText(a) { return a.shift ? (a.mixed ? 'Mixed' : a.shift === 'DAY' ? 'Day' : 'Night') : '—'; }
+  function shiftText(a) { var d = shiftDef(a.shift); return d ? d.short + (a.mixed ? ' (mixed)' : '') : '—'; }
   function rosterFor(name) { return S.roster.filter(function (a) { return a.name === name; })[0] || null; }
   function weekStrip(a) {
     var t = todayIdx();
@@ -2069,13 +2087,16 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     if (!S.rosterOk) return notesHTML() + '<div class="card">' + emptyState('The Roster couldn’t be read', 'Check that the sheet has a “' + CFG.ROSTER_TAB + '” tab with Agent, Hire Date and Monday–Sunday in columns A–I.') + '</div>';
     if (!S.roster.length) return notesHTML() + '<div class="card">' + emptyState('The Roster is empty', 'Add agents to the “' + CFG.ROSTER_TAB + '” tab: Agent, Hire Date and Monday–Sunday.') + '</div>';
     var t = todayIdx(), R = S.roster, today = R.map(function (a) { return a.days[t] || { kind: 'none' }; });
-    var onDay = today.filter(function (d) { return d.kind === 'day'; }).length, onNight = today.filter(function (d) { return d.kind === 'night'; }).length, resting = today.filter(function (d) { return d.kind === 'rest'; }).length;
+    var onK = function (list, k) { return list.filter(function (d) { return d.kind === k; }).length; };
+    var onTotal = today.filter(function (d) { return isShiftKind(d.kind); }).length, resting = onK(today, 'rest');
+    var todayBy = CFG.SHIFTS.map(function (d) { return onK(today, d.kind) + ' ' + d.short.toLowerCase(); }).join(' · ');
+    var rosterBy = CFG.SHIFTS.map(function (d) { return R.filter(function (a) { return a.shift === d.key; }).length + ' ' + d.short.toLowerCase(); }).join(' · ');
     var newHires = R.filter(isNewHire), noHire = R.filter(function (a) { return !a.hire; }).length;
     var avgTen = R.filter(function (a) { return tenureDays(a.hire) >= 0; }), avgDays = avgTen.length ? avgTen.reduce(function (x, a) { return x + tenureDays(a.hire); }, 0) / avgTen.length : null;
     var strip = '<div class="kpi-strip" style="grid-template-columns:repeat(4,minmax(0,1fr))">' +
-      kpi('On the roster', String(R.length), plural(R.filter(function (a) { return a.shift === 'DAY'; }).length, 'day-shift agent') + ' · ' + R.filter(function (a) { return a.shift === 'NIGHT'; }).length + ' night', '', '') +
-      kpi('Scheduled today', String(onDay + onNight), DOW[t] + ': ' + onDay + ' day · ' + onNight + ' night', '', 'Scheduled today\nFrom the Roster for ' + DOW[t] + ' in Eastern time.') +
-      kpi('Rest day today', String(resting), resting ? R.filter(function (a, i) { return today[i].kind === 'rest'; }).map(function (a) { return a.name.split(' ')[0]; }).join(', ') : 'Everyone is scheduled', '', '') +
+      kpi('On the roster', String(R.length), rosterBy, '', 'On the roster\nEach agent counts under the shift they work most days.') +
+      kpi('Scheduled today', String(onTotal), DOW[t] + ': ' + todayBy, '', 'Scheduled today\nFrom the Roster for ' + DOW[t] + ' in Eastern time.') +
+      kpi('Rest day today', String(resting), resting ? R.filter(function (a, i) { return today[i].kind === 'rest'; }).map(function (a) { var n = a.raw || a.name; return n.indexOf(',') >= 0 ? n.split(',')[1].trim().split(' ')[0] : n.split(' ')[0]; }).join(', ') : 'Everyone is scheduled', '', '') +
       kpi('New hires', String(newHires.length), 'Hired in the last ' + CFG.NEW_HIRE_DAYS + ' days · average tenure ' + (avgDays == null ? '—' : (avgDays >= 365 ? (avgDays / 365).toFixed(1) + ' yrs' : Math.round(avgDays / 30.4) + ' mo')), newHires.length ? 'caution' : '', 'New hires\nHire date within the last ' + CFG.NEW_HIRE_DAYS + ' days. Set NEW_HIRE_DAYS in the configuration block.') + '</div>';
     var cols = [COL.name,
       { k: 'hire', label: 'Hire date', val: function (a) { return a.hire; }, fmt: function (v) { return v ? fmtDay(v, true) : '—'; } },
@@ -2084,13 +2105,12 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     ].concat(DOW.map(function (dname, i) { return { k: 'd' + i, label: dname.slice(0, 3) + (i === t ? ' · today' : ''), val: function (a) { return a.days[i].kind === 'rest' ? 'z' + a.days[i].label : a.days[i].label; }, html: function (a) { return schChip(a.days[i]); }, cls: function () { return i === t ? 'today-col' : ''; } }; }))
     // coverage: who is on each day
     var cov = '<tr class="cov"><td>Coverage</td><td></td><td></td><td></td>' + DOW.map(function (d, i) {
-      var dd = R.filter(function (a) { return a.days[i].kind === 'day'; }).length, nn = R.filter(function (a) { return a.days[i].kind === 'night'; }).length;
-      return '<td class="' + (i === t ? 'today-col' : '') + '"><span class="small"><b>' + dd + '</b> day<br><b>' + nn + '</b> night</span></td>';
+      return '<td class="' + (i === t ? 'today-col' : '') + '"><span class="small">' + CFG.SHIFTS.map(function (d) { return '<b>' + R.filter(function (a) { return a.days[i].kind === d.kind; }).length + '</b> ' + d.short.toLowerCase(); }).join('<br>') + '</span></td>';
     }).join('') + '</tr>';
     var tbl = table('rost', cols, R, { click: 'openAgent' }).replace('</tbody>', '</tbody><tfoot>' + cov + '</tfoot>');
     return notesHTML() + strip +
       '<section class="card card-flush rost-wrap"><div class="card-h" style="padding:14px 16px 0"><h2>Roster and weekly schedule</h2><span class="small muted">From the “' + esc(CFG.ROSTER_TAB) + '” tab · times in Eastern time · click an agent for their scorecard</span></div>' + tbl + '</section>' +
-      '<div class="legend2"><span><i class="sch-dot day"></i>Day shift (starts 6AM–5:59PM)</span><span><i class="sch-dot night"></i>Night shift</span><span><i class="sch-dot rest"></i>Rest day</span>' + (noHire ? '<span class="muted">' + plural(noHire, 'agent') + ' without a hire date</span>' : '') + '</div>';
+      '<div class="legend2">' + CFG.SHIFTS.map(function (d) { var h = function (x) { return (x % 12 || 12) + (x < 12 ? 'AM' : 'PM'); }; return '<span><i class="sch-dot ' + d.kind + '"></i>' + esc(d.short) + ' shift (starts ' + h(d.from) + '–' + h((d.to + 23) % 24) + ':59)</span>'; }).join('') + '<span><span><i class="sch-dot rest"></i>Rest day</span>' + (noHire ? '<span class="muted">' + plural(noHire, 'agent') + ' without a hire date</span>' : '') + '</div>';
   };
 
   // ---------------- shell ----------------
@@ -2115,7 +2135,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     var host = $('#tb-filters'); if (!host) return;
     host.innerHTML = '<label class="sr-only" for="g-period">Period</label><select id="g-period" class="input input-sm" data-change="period">' + periodOptions() + '</select>' +
       (S.period === 'custom' ? '<label class="sr-only" for="g-from">From</label><input type="date" id="g-from" class="input input-sm" data-change="custom" value="' + (S.from || '') + '" min="' + (S.minKey || '') + '" max="' + (S.maxKey || '') + '"><label class="sr-only" for="g-to">To</label><input type="date" id="g-to" class="input input-sm" data-change="custom" value="' + (S.to || '') + '" min="' + (S.minKey || '') + '" max="' + (S.maxKey || '') + '">' : '') +
-      (!CFG.SHIFT_TAB ? '' : '<label class="sr-only" for="g-shift">Shift</label><select id="g-shift" class="input input-sm" data-change="shift"' + (S.shiftReady ? '' : ' disabled title="No shifts found on the ' + esc(CFG.SHIFT_TAB) + ' tab"') + '>' + ['all', 'DAY', 'NIGHT'].map(function (s) { return '<option value="' + s + '"' + (S.shift === s ? ' selected' : '') + '>' + SHIFT_LABEL[s] + (s === 'all' ? '' : ' shift') + '</option>'; }).join('') + '</select>');
+      (!CFG.SHIFT_TAB && !CFG.ROSTER_TAB ? '' : '<label class="sr-only" for="g-shift">Shift</label><select id="g-shift" class="input input-sm" data-change="shift"' + (S.shiftReady ? '' : ' disabled title="No shifts found on the ' + esc(CFG.SHIFT_TAB || CFG.ROSTER_TAB) + ' tab"') + '>' + ['all'].concat(CFG.SHIFTS.map(function (d) { return d.key; })).map(function (s) { return '<option value="' + s + '"' + (S.shift === s ? ' selected' : '') + '>' + SHIFT_LABEL[s] + (s === 'all' ? '' : ' shift') + '</option>'; }).join('') + '</select>');
   }
   function paintSync() {
     var p = $('#sync-pill'); if (!p) return;
