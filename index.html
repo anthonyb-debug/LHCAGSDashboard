@@ -44,7 +44,8 @@ window.AGS_CONFIG = {
   REPORT_TAB: 'ctm-report',       // CTM daily email: login, session, online, wrap-up, offered, missed (one row per agent per day)
   LIVE_TAB: 'ctm-live',           // CTM API: inbound (answered), outbound, talk, hold, handle time, AHT — wins for calls and AHT
   CONS_TAB: 'Consolidated',       // Salesforce: Calls VOB, Chat VOB, VOB Rate, admits (month to date, one row per agent per month)
-  CONV_MIN_VOBS: 5,               // agents need this many VOBs before their VOB → admit rate is judged
+  CONV_MIN_VOBS: 5,
+  CHAT_FIRST_RESPONSE_GOAL: 15,   // seconds: first-response time at or under this shows green               // agents need this many VOBs before their VOB → admit rate is judged
   HISTORY_TAB: 'History',
   CTM_HISTORY_TAB: 'CTM History', // monthly CTM Agent Activity totals for earlier months (calls, talk, login, AHT)         // earlier months (same columns as Consolidated); used only for months Consolidated doesn't have
   MAP_TAB: 'Agent Map',           // Philippine Caller <-> CTM User name
@@ -1046,7 +1047,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     rows: [], agents: [], loaded: false, loading: false, error: '', notes: [], syncedAt: null, has: {}, shiftReady: false,
     page: 'overview', period: lsGet('ags_cr_period', 'thismonth'), from: null, to: null, shift: lsGet('ags_cr_shift', 'all'),
     agent: null, timeView: 'avg', excludeFlagged: lsGet('ags_cr_exclude', true), checkCode: 'all', logAgent: 'all', logShort: false, logPage: 0, navCollapsed: lsGet('ags_nav_collapsed', false),
-    sort: { wl: { k: 'rate', d: 1 }, wlgrid: { k: 'name', d: 1 }, sales: { k: 'totalAdmits', d: -1 }, hlb: { k: 'calls', d: -1 }, smonth: { k: 'month', d: -1 }, lb: { k: 'calls', d: -1 }, roster: { k: 'calls', d: -1 }, time: { k: 'login', d: -1 }, day: { k: 'date', d: -1 }, log: { k: 'date', d: -1 }, month: { k: 'month', d: -1 }, checks: { k: 'date', d: -1 }, rost: { k: 'name', d: 1 } },
+    sort: { wl: { k: 'rate', d: 1 }, wlgrid: { k: 'name', d: 1 }, sales: { k: 'totalAdmits', d: -1 }, chat: { k: 'chats', d: -1 }, hlb: { k: 'calls', d: -1 }, smonth: { k: 'month', d: -1 }, lb: { k: 'calls', d: -1 }, roster: { k: 'calls', d: -1 }, time: { k: 'login', d: -1 }, day: { k: 'date', d: -1 }, log: { k: 'date', d: -1 }, month: { k: 'month', d: -1 }, checks: { k: 'date', d: -1 }, rost: { k: 'name', d: 1 } },
     roster: [], rosterOk: false, rosterErr: '', wlMonth: null, wlQuarter: null, wlAll: true, cons: [], targets: {}, consOk: false, liveOk: false,
     minKey: null, maxKey: null
   };
@@ -1192,7 +1193,9 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     var cols = t.cols || [], ix = {
       month: colIdx(cols, ['month']), date: colIdx(cols, ['date']), name: colIdx(cols, ['philippine caller']), inbound: colIdx(cols, ['inbound']),
       callsVOB: colIdx(cols, ['calls vob']), rate: colIdx(cols, ['vob rate']), chatVOB: colIdx(cols, ['chat vob']),
-      admitCalls: colIdx(cols, ['admit from calls']), admitChats: colIdx(cols, ['admit from chats']), totalAdmits: colIdx(cols, ['total admits'])
+      admitCalls: colIdx(cols, ['admit from calls']), admitChats: colIdx(cols, ['admit from chats']), totalAdmits: colIdx(cols, ['total admits']),
+      chats: colIdx(cols, ['chats handled']), fr: colIdx(cols, ['avg first response (s)', 'avg first response']), rt: colIdx(cols, ['avg response time (s)', 'avg response time']),
+      dur: colIdx(cols, ['avg chat duration (min)', 'avg chat duration']), rating: colIdx(cols, ['avg rating']), rated: colIdx(cols, ['rated chats'])
     };
     if (ix.month < 0 || ix.name < 0) return [];
     var out = [];
@@ -1201,6 +1204,9 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       var g = function (k) { return ix[k] >= 0 ? cNum(c[ix[k]]) : 0; };
       var o = { month: m, name: nameMap[normName(name)] || name, inbound: g('inbound'), callsVOB: g('callsVOB'), chatVOB: g('chatVOB'), admitCalls: g('admitCalls'), admitChats: g('admitChats') };
       o.totalAdmits = ix.totalAdmits >= 0 ? g('totalAdmits') : o.admitCalls + o.admitChats;
+      var gf = function (k) { var x = ix[k] >= 0 ? c[ix[k]] : null; if (!x || x.v == null || x.v === '') return 0; var n = typeof x.v === 'number' ? x.v : parseFloat(String(x.v).replace(/[, ]/g, '')); return isNaN(n) ? 0 : n; };
+      o.chats = g('chats'); o.fr = gf('fr'); o.rt = gf('rt'); o.dur = gf('dur'); o.rating = gf('rating'); o.rated = g('rated');
+      if (o.chats) S.has.chats = true;
       o.sheetRate = ix.rate >= 0 ? cPct(c[ix.rate]) : null;
       var d = ix.date >= 0 ? cellDate(c[ix.date]) : null; o.asOf = d ? dayKey(d) : null;
       out.push(o);
@@ -1638,6 +1644,11 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     var a = base || {}; ['inbound', 'callsVOB', 'chatVOB', 'admitCalls', 'admitChats', 'totalAdmits'].forEach(function (k) { a[k] = 0; });
     list.forEach(function (c) { ['inbound', 'callsVOB', 'chatVOB', 'admitCalls', 'admitChats', 'totalAdmits'].forEach(function (k) { a[k] += c[k] || 0; }); });
     a.vobs = a.callsVOB + a.chatVOB; a.vobRate = a.inbound ? a.callsVOB / a.inbound * 100 : null;
+    var cw = { chats: 0, chatVOB: 0, fr: 0, rt: 0, dur: 0, rated: 0, rating: 0 };
+    list.forEach(function (c) { if (!c.chats) return; cw.chats += c.chats; cw.chatVOB += c.chatVOB || 0; cw.fr += (c.fr || 0) * c.chats; cw.rt += (c.rt || 0) * c.chats; cw.dur += (c.dur || 0) * c.chats; cw.rated += c.rated || 0; cw.rating += (c.rating || 0) * (c.rated || 0); });
+    a.chats = cw.chats; a.chatRate = cw.chats ? cw.chatVOB / cw.chats * 100 : null;
+    a.fr = cw.chats ? cw.fr / cw.chats : null; a.rt = cw.chats ? cw.rt / cw.chats : null; a.dur = cw.chats ? cw.dur / cw.chats : null;
+    a.rated = cw.rated; a.rating = cw.rated ? cw.rating / cw.rated : null;
     a.conv = a.vobs ? a.totalAdmits / a.vobs : null; a.callConv = a.callsVOB ? a.admitCalls / a.callsVOB : null; a.chatConv = a.chatVOB ? a.admitChats / a.chatVOB : null;
     return a;
   }
@@ -1703,7 +1714,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     var step = function (label, v, sub, cls) { return '<div class="fn-step' + (cls ? ' ' + cls : '') + '"><span>' + esc(label) + '</span><b>' + esc(v) + '</b>' + (sub ? '<em>' + esc(sub) + '</em>' : '') + '</div>'; };
     var arrow = function (p, tip) { return '<div class="fn-arrow" data-tip="' + esc(tip) + '"><b>' + esc(p) + '</b><i>→</i></div>'; };
     return '<div class="fn-row"><div class="fn-tag">Calls</div>' + step('Inbound answered', int(t.inbound)) + arrow(ratePct(t.vobRate), 'VOB rate\nCalls VOB ÷ inbound') + step('Calls VOB', int(t.callsVOB)) + arrow(t.callConv == null ? '—' : pct(t.callConv, 0), 'Call conversion\nAdmits from calls ÷ calls VOB') + step('Admits from calls', int(t.admitCalls), '', 'fn-end') + '</div>' +
-      '<div class="fn-row"><div class="fn-tag">Chats</div>' + step('Chat VOB', int(t.chatVOB)) + arrow(t.chatConv == null ? '—' : pct(t.chatConv, 0), 'Chat conversion\nAdmits from chats ÷ chat VOB') + step('Admits from chats', int(t.admitChats), '', 'fn-end') + '</div>' +
+      '<div class="fn-row"><div class="fn-tag">Chats</div>' + (t.chats ? step('Chats handled', int(t.chats)) + arrow(ratePct(t.chatRate), 'Chat VOB rate\nChat VOB ÷ chats handled') : '') + step('Chat VOB', int(t.chatVOB)) + arrow(t.chatConv == null ? '—' : pct(t.chatConv, 0), 'Chat conversion\nAdmits from chats ÷ chat VOB') + step('Admits from chats', int(t.admitChats), '', 'fn-end') + '</div>' +
       '<div class="fn-row"><div class="fn-tag">All</div>' + step('All VOBs', int(t.vobs)) + arrow(t.conv == null ? '—' : pct(t.conv, 0), 'VOB → admit\nTotal admits ÷ all VOBs') + step('Total admits', int(t.totalAdmits), '', 'fn-end') + '</div>';
   }
   var SCOL = {
@@ -1717,6 +1728,12 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     conv: { k: 'conv', label: 'VOB → admit', num: 1, val: function (r) { return r.conv; }, fmt: function (v) { return v == null ? '—' : pct(v, 0); }, cls: function (r) { var t = S._teamConv; return r.conv == null || t == null || r.vobs < CFG.CONV_MIN_VOBS ? '' : r.conv >= t ? 'g-ok' : r.conv >= t * 0.5 ? 'g-warn' : 'g-bad'; }, tip: 'VOB → admit\nTotal admits ÷ all VOBs (calls + chats) in the period. Admits are counted by Close Date, so an admit can come from a VOB made the month before.' },
     callConv: { k: 'callConv', label: 'Call conv.', num: 1, val: function (r) { return r.callConv; }, fmt: function (v) { return v == null ? '—' : pct(v, 0); }, tip: 'Call conversion\nAdmits from calls ÷ calls VOB.' },
     chatConv: { k: 'chatConv', label: 'Chat conv.', num: 1, val: function (r) { return r.chatConv; }, fmt: function (v) { return v == null ? '—' : pct(v, 0); }, tip: 'Chat conversion\nAdmits from chats ÷ chat VOB.' },
+    chats: { k: 'chats', label: 'Chats', num: 1, val: function (r) { return r.chats; }, fmt: function (v) { return v ? int(v) : '—'; }, tip: 'Chats handled\nFrom Zoho SalesIQ (SalesIQ Operators tab, via Consolidated).' },
+    chatRate: { k: 'chatRate', label: 'Chat VOB rate', num: 1, val: function (r) { return r.chatRate; }, fmt: function (v) { return ratePct(v); }, tip: 'Chat VOB rate\nChat VOB ÷ chats handled. Only months with SalesIQ data count.' },
+    fr: { k: 'fr', label: 'First response', num: 1, val: function (r) { return r.fr; }, fmt: function (v) { return v == null ? '—' : v.toFixed(1) + 's'; }, cls: function (r) { return r.fr == null ? '' : r.fr <= CFG.CHAT_FIRST_RESPONSE_GOAL ? 'g-ok' : r.fr <= CFG.CHAT_FIRST_RESPONSE_GOAL * 2 ? 'g-warn' : 'g-bad'; }, tip: 'Average first response\nSeconds until the agent’s first reply, averaged over chats. Green at or under the goal (CHAT_FIRST_RESPONSE_GOAL).' },
+    rt: { k: 'rt', label: 'Response time', num: 1, val: function (r) { return r.rt; }, fmt: function (v) { return v == null ? '—' : v.toFixed(1) + 's'; }, tip: 'Average response time\nSeconds per reply, averaged over chats.' },
+    dur: { k: 'dur', label: 'Chat length', num: 1, val: function (r) { return r.dur; }, fmt: function (v) { return v == null ? '—' : v.toFixed(1) + ' min'; } },
+    rating: { k: 'rating', label: 'Rating', num: 1, val: function (r) { return r.rating; }, fmt: function (v) { return v == null ? '—' : v.toFixed(2); }, html: function (r) { return r.rating == null ? '<span class="muted">—</span>' : r.rating.toFixed(2) + ' <span class="small muted">(' + int(r.rated) + ')</span>'; } },
     fcAdmits: { k: 'fcAdmits', label: 'Forecast admits', num: 1, val: function (r) { return r.fcAdmits; }, fmt: function (v) { return v == null ? '—' : int(v); }, tip: 'Forecast admits\nThis agent’s admits so far, projected to the end of the month at the same pace.' }
   };
   PAGES.sales = function () {
@@ -1736,7 +1753,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       { k: 'goalPct', label: '% of goal', num: 1, val: function (r) { return r.admitGoal ? r.totalAdmits / r.admitGoal : null; }, fmt: function (v) { return pct(v, 0); } },
       SCOL.inbound, SCOL.callsVOB,
       { k: 'vobRate', label: 'VOB rate', num: 1, val: function (r) { return r.vobRate; }, fmt: function (v) { return ratePct(v); }, cls: function (r) { var t = rateTone(r.vobRate, r.vobGoal); return t === 'ok' ? 'g-ok' : t === 'warn' ? 'g-warn' : t === 'bad' ? 'g-bad' : ''; } },
-      { k: 'vobGoal', label: 'VOB target', num: 1, val: function (r) { return r.vobGoal; }, fmt: function (v) { return ratePct(v); } }, SCOL.chatVOB];
+      { k: 'vobGoal', label: 'VOB target', num: 1, val: function (r) { return r.vobGoal; }, fmt: function (v) { return ratePct(v); } }, SCOL.chatVOB].concat(S.has.chats ? [SCOL.chats, SCOL.chatRate] : []);
     var fc = forecast(list, team); S._teamConv = team.conv;
     agents.forEach(function (a) { a.fcAdmits = fc ? Math.round(a.totalAdmits * fc.dim / fc.day) : null; });
     var cols = [COL.name, SCOL.inbound, SCOL.callsVOB, SCOL.vobRate, SCOL.chatVOB, SCOL.admitCalls, SCOL.admitChats, SCOL.totalAdmits, SCOL.conv, SCOL.callConv, SCOL.chatConv].concat(fc ? [SCOL.fcAdmits] : []);
@@ -1746,7 +1763,16 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       '<div class="card-h" style="margin-top:16px"><h3 style="margin:0;font-size:14px">Low VOB → admit conversion</h3><span class="small muted">Under half the team rate (' + (team.conv == null ? '—' : pct(team.conv, 0)) + ') · ' + CFG.CONV_MIN_VOBS + '+ VOBs</span></div>' +
       (lowConv.length ? '<ul class="ledger">' + lowConv.map(function (a) { return '<li data-sev="Medium"><span class="rail"></span><div class="l-body"><div class="l-type"><span class="sev">Coach</span>' + esc(a.name) + '</div><div class="l-meta"><b>' + pct(a.conv, 0) + '</b> of VOBs became admits · ' + int(a.vobs) + ' VOBs → ' + int(a.totalAdmits) + ' admits</div></div><div class="l-act"><button class="btn btn-sm" data-act="openAgent" data-name="' + esc(a.name) + '">Open</button></div></li>'; }).join('') + '</ul>'
         : '<p class="muted small" style="margin:6px 0 0">Everyone with ' + CFG.CONV_MIN_VOBS + '+ VOBs converts at least half as well as the team.</p>') + '</section>';
-    return notesHTML() + head + salesStrip(team, false, list) + funnelCard +
+    var chatCard = !team.chats ? '' : '<section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>Chats</h2><span class="small muted">' + esc(monthsLabel()) + ' · Zoho SalesIQ</span></div>' +
+      '<div style="padding:0 16px 12px"><div class="kpi-strip" style="grid-template-columns:repeat(6,minmax(0,1fr));margin-top:10px">' +
+      kpi('Chats handled', int(team.chats), int(team.chatVOB) + ' chat VOBs', '', 'Chats handled\nFrom the SalesIQ Operators tab (via Consolidated).') +
+      kpi('Chat VOB rate', ratePct(team.chatRate), 'Chat VOB ÷ chats', '', 'Chat VOB rate\nChat VOB ÷ chats handled.') +
+      kpi('First response', team.fr == null ? '—' : team.fr.toFixed(1) + 's', 'Goal ' + CFG.CHAT_FIRST_RESPONSE_GOAL + 's', team.fr != null && team.fr > CFG.CHAT_FIRST_RESPONSE_GOAL ? 'caution' : '', 'Average first response\nAveraged over chats, so busy agents count more.') +
+      kpi('Response time', team.rt == null ? '—' : team.rt.toFixed(1) + 's', 'Per reply', '', '') +
+      kpi('Chat length', team.dur == null ? '—' : team.dur.toFixed(1) + ' min', 'Average', '', '') +
+      kpi('Rating', team.rating == null ? '—' : team.rating.toFixed(2), int(team.rated) + ' rated chat' + (team.rated === 1 ? '' : 's'), '', 'Rating\nAverage of rated chats only.') + '</div></div>' +
+      table('chat', [COL.name, SCOL.chats, SCOL.chatVOB, SCOL.chatRate, SCOL.admitChats, SCOL.chatConv, SCOL.fr, SCOL.rt, SCOL.dur, SCOL.rating], agents.filter(function (a) { return a.chats; }), { click: 'openAgent', foot: team }) + '</section>';
+    return notesHTML() + head + salesStrip(team, false, list) + funnelCard + chatCard +
       '<div class="g-main"><section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>By agent</h2><span class="small muted">' + esc(monthsLabel()) + ' · click an agent for their scorecard</span></div>' + table('sales', cols, agents, { click: 'openAgent', foot: team }) + '</section>' +
       '<section class="card"><div class="card-h"><h2>Below the VOB target</h2><span class="small muted">Target ' + ratePct(tg) + '</span></div>' + belowHTML + '</section></div>' +
       '<section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>Month by month</h2><span class="small muted">Every month on the ' + esc(CFG.CONS_TAB) + ' tab</span></div>' + table('smonth', mcols, months) + '</section>';
@@ -1758,6 +1784,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     var t = rateTone(a.vobRate, tg), fc = forecast(list, a), pv = prevSales(list, name);
     var extra = '<div><b>' + (a.conv == null ? '—' : pct(a.conv, 0)) + '</b><span>VOB → admit' + (S.cons.length ? '' : '') + '</span></div>' +
       (fc ? '<div><b>' + int(fc.admits) + '</b><span>Forecast admits by month-end</span></div>' : '') +
+      (a.chats ? '<div><b>' + int(a.chats) + '</b><span>Chats handled</span></div><div><b>' + ratePct(a.chatRate) + '</b><span>Chat VOB rate</span></div><div><b class="' + (a.fr == null ? '' : a.fr <= CFG.CHAT_FIRST_RESPONSE_GOAL ? 'g-ok' : a.fr <= CFG.CHAT_FIRST_RESPONSE_GOAL * 2 ? 'g-warn' : 'g-bad') + '">' + (a.fr == null ? '—' : a.fr.toFixed(1) + 's') + '</b><span>First response (chats)</span></div>' + (a.rating != null ? '<div><b>' + a.rating.toFixed(2) + '</b><span>Chat rating · ' + int(a.rated) + ' rated</span></div>' : '') : '') +
       (pv ? '<div><b>' + int(pv.a.totalAdmits) + ' · ' + ratePct(pv.a.vobRate) + '</b><span>' + esc(monthLabel(pv.m)) + ': admits · VOB rate</span></div>' : '');
     return '<section class="card"><div class="card-h"><h2>VOBs and admits</h2><span class="small muted">' + esc(monthsLabel()) + ', month to date · from the ' + esc(CFG.CONS_TAB) + ' tab</span></div><div class="stats">' +
       '<div><b>' + int(a.totalAdmits) + '</b><span>Total admits</span></div><div><b>' + int(a.admitCalls) + '</b><span>Admits from calls</span></div><div><b>' + int(a.admitChats) + '</b><span>Admits from chats</span></div>' +
