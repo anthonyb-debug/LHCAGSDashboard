@@ -1000,6 +1000,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     alert: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
     sheet: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
     flag: '<path d="M4 21V4M4 4h12l-2 4 2 4H4"/>',
+    chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.2A8 8 0 1 1 21 12z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/>',
     target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>'
   };
   function icon(n) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>'; }
@@ -1047,12 +1048,12 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     rows: [], agents: [], loaded: false, loading: false, error: '', notes: [], syncedAt: null, has: {}, shiftReady: false,
     page: 'overview', period: lsGet('ags_cr_period', 'thismonth'), from: null, to: null, shift: lsGet('ags_cr_shift', 'all'),
     agent: null, timeView: 'avg', excludeFlagged: lsGet('ags_cr_exclude', true), checkCode: 'all', logAgent: 'all', logShort: false, logPage: 0, navCollapsed: lsGet('ags_nav_collapsed', false),
-    sort: { wl: { k: 'rate', d: 1 }, wlgrid: { k: 'name', d: 1 }, sales: { k: 'totalAdmits', d: -1 }, chat: { k: 'chats', d: -1 }, hlb: { k: 'calls', d: -1 }, smonth: { k: 'month', d: -1 }, lb: { k: 'calls', d: -1 }, roster: { k: 'calls', d: -1 }, time: { k: 'login', d: -1 }, day: { k: 'date', d: -1 }, log: { k: 'date', d: -1 }, month: { k: 'month', d: -1 }, checks: { k: 'date', d: -1 }, rost: { k: 'name', d: 1 } },
+    sort: { wl: { k: 'rate', d: 1 }, wlgrid: { k: 'name', d: 1 }, sales: { k: 'totalAdmits', d: -1 }, chat: { k: 'chats', d: -1 }, cmonth: { k: 'month', d: -1 }, hlb: { k: 'calls', d: -1 }, smonth: { k: 'month', d: -1 }, lb: { k: 'calls', d: -1 }, roster: { k: 'calls', d: -1 }, time: { k: 'login', d: -1 }, day: { k: 'date', d: -1 }, log: { k: 'date', d: -1 }, month: { k: 'month', d: -1 }, checks: { k: 'date', d: -1 }, rost: { k: 'name', d: 1 } },
     roster: [], rosterOk: false, rosterErr: '', wlMonth: null, wlQuarter: null, wlAll: true, cons: [], targets: {}, consOk: false, liveOk: false,
     minKey: null, maxKey: null
   };
-  var NAV = [['overview', 'Overview', 'dashboard'], ['sales', 'VOBs & admits', 'target'], ['watch', 'VOB watchlist', 'flag'], ['agents', 'Agents', 'agents']].concat(CFG.ROSTER_TAB ? [['roster', 'Roster', 'calendar']] : []).concat([ ['time', 'Time breakdown', 'followups'], ['log', 'Daily log', 'sessions'], ['checks', 'Data checks', 'alert'], ['guide', 'How it’s calculated', 'reports']]);
-  var TITLES = { watch: 'VOB watchlist', sales: 'VOBs & admits', overview: 'Overview', agents: 'Agents', roster: 'Roster', time: 'Time breakdown', log: 'Daily log', checks: 'Data checks', guide: 'How it’s calculated' };
+  var NAV = [['overview', 'Overview', 'dashboard'], ['sales', 'VOBs & admits', 'target'], ['chats', 'Chats', 'chat'], ['watch', 'VOB watchlist', 'flag'], ['agents', 'Agents', 'agents']].concat(CFG.ROSTER_TAB ? [['roster', 'Roster', 'calendar']] : []).concat([ ['time', 'Time breakdown', 'followups'], ['log', 'Daily log', 'sessions'], ['checks', 'Data checks', 'alert'], ['guide', 'How it’s calculated', 'reports']]);
+  var TITLES = { watch: 'VOB watchlist', sales: 'VOBs & admits', chats: 'Chats', overview: 'Overview', agents: 'Agents', roster: 'Roster', time: 'Time breakdown', log: 'Daily log', checks: 'Data checks', guide: 'How it’s calculated' };
 
   // ---------------- reading the Google Sheet (keyless gviz feed) ----------------
   var FIELDS = {
@@ -1763,20 +1764,52 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
       '<div class="card-h" style="margin-top:16px"><h3 style="margin:0;font-size:14px">Low VOB → admit conversion</h3><span class="small muted">Under half the team rate (' + (team.conv == null ? '—' : pct(team.conv, 0)) + ') · ' + CFG.CONV_MIN_VOBS + '+ VOBs</span></div>' +
       (lowConv.length ? '<ul class="ledger">' + lowConv.map(function (a) { return '<li data-sev="Medium"><span class="rail"></span><div class="l-body"><div class="l-type"><span class="sev">Coach</span>' + esc(a.name) + '</div><div class="l-meta"><b>' + pct(a.conv, 0) + '</b> of VOBs became admits · ' + int(a.vobs) + ' VOBs → ' + int(a.totalAdmits) + ' admits</div></div><div class="l-act"><button class="btn btn-sm" data-act="openAgent" data-name="' + esc(a.name) + '">Open</button></div></li>'; }).join('') + '</ul>'
         : '<p class="muted small" style="margin:6px 0 0">Everyone with ' + CFG.CONV_MIN_VOBS + '+ VOBs converts at least half as well as the team.</p>') + '</section>';
-    var chatCard = !team.chats ? '' : '<section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>Chats</h2><span class="small muted">' + esc(monthsLabel()) + ' · Zoho SalesIQ</span></div>' +
-      '<div style="padding:0 16px 12px"><div class="kpi-strip" style="grid-template-columns:repeat(6,minmax(0,1fr));margin-top:10px">' +
-      kpi('Chats handled', int(team.chats), int(team.chatVOB) + ' chat VOBs', '', 'Chats handled\nFrom the SalesIQ Operators tab (via Consolidated).') +
-      kpi('Chat VOB rate', ratePct(team.chatRate), 'Chat VOB ÷ chats', '', 'Chat VOB rate\nChat VOB ÷ chats handled.') +
-      kpi('First response', team.fr == null ? '—' : team.fr.toFixed(1) + 's', 'Goal ' + CFG.CHAT_FIRST_RESPONSE_GOAL + 's', team.fr != null && team.fr > CFG.CHAT_FIRST_RESPONSE_GOAL ? 'caution' : '', 'Average first response\nAveraged over chats, so busy agents count more.') +
-      kpi('Response time', team.rt == null ? '—' : team.rt.toFixed(1) + 's', 'Per reply', '', '') +
-      kpi('Chat length', team.dur == null ? '—' : team.dur.toFixed(1) + ' min', 'Average', '', '') +
-      kpi('Rating', team.rating == null ? '—' : team.rating.toFixed(2), int(team.rated) + ' rated chat' + (team.rated === 1 ? '' : 's'), '', 'Rating\nAverage of rated chats only.') + '</div></div>' +
-      table('chat', [COL.name, SCOL.chats, SCOL.chatVOB, SCOL.chatRate, SCOL.admitChats, SCOL.chatConv, SCOL.fr, SCOL.rt, SCOL.dur, SCOL.rating], agents.filter(function (a) { return a.chats; }), { click: 'openAgent', foot: team }) + '</section>';
-    return notesHTML() + head + salesStrip(team, false, list) + funnelCard + chatCard +
+    return notesHTML() + head + salesStrip(team, false, list) + funnelCard +
       '<div class="g-main"><section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>By agent</h2><span class="small muted">' + esc(monthsLabel()) + ' · click an agent for their scorecard</span></div>' + table('sales', cols, agents, { click: 'openAgent', foot: team }) + '</section>' +
       '<section class="card"><div class="card-h"><h2>Below the VOB target</h2><span class="small muted">Target ' + ratePct(tg) + '</span></div>' + belowHTML + '</section></div>' +
       '<section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>Month by month</h2><span class="small muted">Every month on the ' + esc(CFG.CONS_TAB) + ' tab</span></div>' + table('smonth', mcols, months) + '</section>';
   };
+  PAGES.chats = function () {
+    var w = needData(); if (w) return w;
+    if (!S.consOk) return notesHTML() + '<div class="card">' + emptyState('Chats couldn’t be read', 'Check the “' + CFG.CONS_TAB + '” tab exists and the sheet is shared as “Anyone with the link → Viewer”.') + '</div>';
+    var list = consScope(), team = salesAgg(list), agents = salesByAgent(list).filter(function (a) { return a.chats; });
+    var asOf = list.reduce(function (m, c) { return c.chats && c.asOf && c.asOf > m ? c.asOf : m; }, '');
+    var head = '<div class="note" style="margin-bottom:14px">Zoho SalesIQ chats from the “' + esc(CFG.CONS_TAB) + '” tab (filled from “SalesIQ Operators”), month to date: <b>' + esc(monthsLabel()) + '</b>' + (asOf ? ', through ' + esc(fmtDay(asOf)) : '') + '. Averages are weighted by chats; the rating only counts rated chats.</div>';
+    if (!team.chats) return notesHTML() + head + '<div class="card">' + emptyState('No chats for ' + monthsLabel(), S.has.chats ? 'Pick another period at the top. SalesIQ data starts in December 2026.' : 'Run buildConsolidated with the latest script so the Consolidated tab gets the SalesIQ columns.') + '</div>';
+    var goal = CFG.CHAT_FIRST_RESPONSE_GOAL;
+    var pv = prevSales(list), pa = pv && pv.a.chats ? pv.a : null;
+    var dC = pa ? delta(team.chats, Math.round(pa.chats * pv.f), 'n', 1, pv.cntLabel) : '';
+    var dR = pa && team.chatRate != null && pa.chatRate != null ? delta(team.chatRate / 100, pa.chatRate / 100, 'pts', 1, pv.rateLabel) : '';
+    var strip = '<div class="kpi-strip" style="grid-template-columns:repeat(6,minmax(0,1fr))">' +
+      kpi('Chats handled', int(team.chats), int(agents.length) + ' agent' + (agents.length === 1 ? '' : 's') + ' · ' + int(team.chatVOB) + ' chat VOBs', '', 'Chats handled\nFrom the SalesIQ Operators tab, totalled per month on the Consolidated tab.', '', dC) +
+      kpi('Chat VOB rate', ratePct(team.chatRate), int(team.chatVOB) + ' VOBs ÷ ' + int(team.chats) + ' chats', '', 'Chat VOB rate\nChat VOB ÷ chats handled.', '', dR) +
+      kpi('Admits from chats', int(team.admitChats), team.chatConv == null ? '—' : pct(team.chatConv, 0) + ' of chat VOBs', '', 'Admits from chats\nFrom the Salesforce admits report, by Close Date.') +
+      kpi('First response', team.fr == null ? '—' : team.fr.toFixed(1) + 's', 'Goal ' + goal + 's', team.fr != null && team.fr > goal ? 'caution' : '', 'Average first response\nSeconds until the agent’s first reply, averaged over chats. Goal: CHAT_FIRST_RESPONSE_GOAL.') +
+      kpi('Response time', team.rt == null ? '—' : team.rt.toFixed(1) + 's', 'Per reply · chats last ' + (team.dur == null ? '—' : team.dur.toFixed(1) + ' min'), '', 'Response time\nAverage seconds per reply.') +
+      kpi('Rating', team.rating == null ? '—' : team.rating.toFixed(2), int(team.rated) + ' rated chat' + (team.rated === 1 ? '' : 's'), '', 'Rating\nAverage of rated chats only.') + '</div>';
+    var slow = agents.filter(function (a) { return a.fr != null && a.fr > goal; }).sort(function (a, b) { return b.fr - a.fr; });
+    var slowHTML = slow.length ? '<ul class="ledger">' + slow.map(function (a) { var sev = a.fr > goal * 2 ? 'High' : 'Medium'; return '<li data-sev="' + sev + '"><span class="rail"></span><div class="l-body"><div class="l-type"><span class="sev">' + sev + '</span>' + esc(a.name) + '</div><div class="l-meta">First response <b>' + a.fr.toFixed(1) + 's</b> against ' + goal + 's · ' + int(a.chats) + ' chats</div></div><div class="l-act"><button class="btn btn-sm" data-act="openAgent" data-name="' + esc(a.name) + '">Open</button></div></li>'; }).join('') + '</ul>'
+      : '<p class="muted small" style="margin:0">Everyone answers chats within ' + goal + ' seconds on average.</p>';
+    var byM = {}; S.cons.forEach(function (c) { if (c.chats) (byM[c.month] = byM[c.month] || []).push(c); });
+    var months = Object.keys(byM).map(function (m) { var a = salesAgg(byM[m]); a.month = m; return a; });
+    var mcols = [{ k: 'month', label: 'Month', val: function (r) { return r.month; }, fmt: monthLabel }, SCOL.chats, SCOL.chatVOB, SCOL.chatRate, SCOL.admitChats, SCOL.chatConv, SCOL.fr, SCOL.rt, SCOL.dur, SCOL.rating];
+    return notesHTML() + head + strip +
+      '<section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>By agent</h2><span class="small muted">' + esc(monthsLabel()) + ' · click an agent for their scorecard</span></div>' +
+        table('chat', [COL.name, SCOL.chats, SCOL.chatVOB, SCOL.chatRate, SCOL.admitChats, SCOL.chatConv, SCOL.fr, SCOL.rt, SCOL.dur, SCOL.rating], agents, { click: 'openAgent', foot: team }) + '</section>' +
+      '<section class="card"><div class="card-h"><h2>Slow first response</h2><span class="small muted">Over ' + goal + 's on average</span></div>' + slowHTML + '</section>' +
+      '<section class="card card-flush"><div class="card-h" style="padding:14px 16px 0"><h2>Month by month</h2><span class="small muted">Months with SalesIQ data</span></div>' + table('cmonth', mcols, months) + '</section>';
+  };
+  function agentChatCard(name) {
+    if (!S.consOk || !S.has.chats) return '';
+    var a = salesAgg(consScope(name)), goal = CFG.CHAT_FIRST_RESPONSE_GOAL;
+    if (!a.chats) return '';
+    return '<section class="card"><div class="card-h"><h2>Chats</h2><span class="small muted">' + esc(monthsLabel()) + ' · Zoho SalesIQ · <a href="#chats">team chats</a></span></div><div class="stats">' +
+      '<div><b>' + int(a.chats) + '</b><span>Chats handled</span></div><div><b>' + int(a.chatVOB) + '</b><span>Chat VOBs</span></div><div><b>' + ratePct(a.chatRate) + '</b><span>Chat VOB rate</span></div>' +
+      '<div><b>' + int(a.admitChats) + '</b><span>Admits from chats</span></div>' +
+      '<div><b class="' + (a.fr == null ? '' : a.fr <= goal ? 'g-ok' : a.fr <= goal * 2 ? 'g-warn' : 'g-bad') + '">' + (a.fr == null ? '—' : a.fr.toFixed(1) + 's') + '</b><span>First response · goal ' + goal + 's</span></div>' +
+      '<div><b>' + (a.rt == null ? '—' : a.rt.toFixed(1) + 's') + '</b><span>Response time</span></div><div><b>' + (a.dur == null ? '—' : a.dur.toFixed(1) + ' min') + '</b><span>Chat length</span></div>' +
+      '<div><b>' + (a.rating == null ? '—' : a.rating.toFixed(2)) + '</b><span>Rating · ' + int(a.rated) + ' rated</span></div></div></section>';
+  }
   function agentSalesCard(name) {
     if (!S.consOk) return '';
     var list = consScope(name), a = salesAgg(list), tg = vobTarget();
@@ -1784,7 +1817,6 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     var t = rateTone(a.vobRate, tg), fc = forecast(list, a), pv = prevSales(list, name);
     var extra = '<div><b>' + (a.conv == null ? '—' : pct(a.conv, 0)) + '</b><span>VOB → admit' + (S.cons.length ? '' : '') + '</span></div>' +
       (fc ? '<div><b>' + int(fc.admits) + '</b><span>Forecast admits by month-end</span></div>' : '') +
-      (a.chats ? '<div><b>' + int(a.chats) + '</b><span>Chats handled</span></div><div><b>' + ratePct(a.chatRate) + '</b><span>Chat VOB rate</span></div><div><b class="' + (a.fr == null ? '' : a.fr <= CFG.CHAT_FIRST_RESPONSE_GOAL ? 'g-ok' : a.fr <= CFG.CHAT_FIRST_RESPONSE_GOAL * 2 ? 'g-warn' : 'g-bad') + '">' + (a.fr == null ? '—' : a.fr.toFixed(1) + 's') + '</b><span>First response (chats)</span></div>' + (a.rating != null ? '<div><b>' + a.rating.toFixed(2) + '</b><span>Chat rating · ' + int(a.rated) + ' rated</span></div>' : '') : '') +
       (pv ? '<div><b>' + int(pv.a.totalAdmits) + ' · ' + ratePct(pv.a.vobRate) + '</b><span>' + esc(monthLabel(pv.m)) + ': admits · VOB rate</span></div>' : '');
     return '<section class="card"><div class="card-h"><h2>VOBs and admits</h2><span class="small muted">' + esc(monthsLabel()) + ', month to date · from the ' + esc(CFG.CONS_TAB) + ' tab</span></div><div class="stats">' +
       '<div><b>' + int(a.totalAdmits) + '</b><span>Total admits</span></div><div><b>' + int(a.admitCalls) + '</b><span>Admits from calls</span></div><div><b>' + int(a.admitChats) + '</b><span>Admits from chats</span></div>' +
@@ -1941,7 +1973,7 @@ table.t tfoot tr.cov td:first-child{font-weight:700}
     var dayRows = rows.map(dayObj);
     var cols = [{ k: 'date', label: 'Date', val: function (r) { return r.date; }, fmt: function (v) { return fmtDow(v); } },
       COL.login, COL.session, COL.online, COL.talkT, COL.wrap].concat(S.has.meeting ? [COL.meeting] : []).concat([COL.other]).concat(dayCols()).concat([COL.calls, COL.answer, COL.aht, COL.bar]);
-    return head + agentSalesCard(name) + kpiStrip(a, false, prevRows(function (r) { return r.name === name; }), name) +
+    return head + agentSalesCard(name) + agentChatCard(name) + kpiStrip(a, false, prevRows(function (r) { return r.name === name; }), name) +
       '<section class="card"><div class="card-h"><h2>Average day</h2><span class="small muted">' + plural(a.days, 'day') + ' worked' + (a.excludedDays ? ' · ' + a.excludedDays + ' left out for data problems' : '') + '</span></div>' + legend() +
       stack(avgDay(a), { big: true, title: 'Average day: logged in ' + hms(a.per('login')) }) + teamSplit(a) +
       '</section>' +
